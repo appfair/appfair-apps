@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -144,6 +145,22 @@ class FlowTests(unittest.TestCase):
         # A fork's pull request still gets its comment after the run, from the base branch.
         fork = WORKFLOWS["comment"]["jobs"]["comment"]
         self.assertIn("head_repository.full_name != github.repository", " ".join(fork["if"].split()))
+
+    def test_sparse_checkout_matches_only_root_store_directories(self):
+        patterns = yaml.safe_load((ROOT / "policy.yaml").read_text())["app-data-paths"]
+        # Synthetic paths include a capture script with the same prefix as a flavored listing.
+        listings = ["store/storefront.yaml", "store-appfair/en/description.txt"]
+        other_paths = ["dayscript/store-home.yaml", "dayscript/store/home.yaml", "store-notes.md"]
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(["git", "init", "-q"], cwd=directory, check=True)
+            rules = Path(directory) / "rules"
+            rules.write_text("\n".join(patterns) + "\n")
+            matched = subprocess.run(
+                ["git", "sparse-checkout", "check-rules", "--no-cone", "--rules-file", str(rules)],
+                cwd=directory, input="\n".join(listings + other_paths) + "\n",
+                capture_output=True, text=True, check=True,
+            )
+        self.assertEqual(matched.stdout.splitlines(), listings)
 
     def test_the_listing_is_cut_out_once_and_reused(self):
         """Verify fetches the release's screenshots.tar.xz and keeps the listing as an artifact;

@@ -226,8 +226,9 @@ app-data-paths:
   - Cargo.toml
   - Day.toml
   - Day-*.toml
-  - store
-  - store-*
+  # Anchor listing directories at the app root so dayscript/store-home.yaml stays out.
+  - /store/
+  - /store-*/
   - resource/locales
   - resource-*/locales
   # The site's host: the review links a capture to the site's copy of it when one is served.
