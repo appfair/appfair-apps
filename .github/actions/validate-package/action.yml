@@ -192,8 +192,9 @@ runs:
           exit 0
         fi
         if [ "$(uname -s)" = Darwin ]; then
+          # Also upgrade outdated runner bottles so freshclam can verify its signatures.
+          brew install clamav
           # Homebrew installs freshclam.conf.sample and no config, so write one.
-          brew list clamav >/dev/null 2>&1 || brew install clamav
           mkdir -p "$RUNNER_TEMP/clamav"
           printf 'DatabaseDirectory %s\nDatabaseMirror database.clamav.net\n' \
             "$RUNNER_TEMP/clamav" > "$RUNNER_TEMP/freshclam.conf"
@@ -210,9 +211,14 @@ runs:
           # installed, after the signatures download, so the database decides this.
           sudo freshclam --quiet || true
           DATABASE=/var/lib/clamav
-          ls "$DATABASE"/main.c* >/dev/null 2>&1 || {
-            echo "::error::freshclam downloaded no ClamAV database"; exit 1; }
         fi
+        # FreshClam can exit successfully after a rate-limited, partial download.
+        for db in main daily; do
+          if [[ ! -s "$DATABASE/$db.cvd" && ! -s "$DATABASE/$db.cld" ]]; then
+            echo "::error::Missing ClamAV $db signature database"
+            exit 1
+          fi
+        done
         # clamscan reads archives itself, so nothing is unpacked anywhere it could run.
         clamscan --database="$DATABASE" --recursive --infected --max-filesize=4000M --max-scansize=4000M "${{ inputs.packages }}"
 
