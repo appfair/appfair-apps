@@ -341,7 +341,10 @@ eighth waits for an App Fair maintainer.
 2. **The file**: the shape above, the tag pattern, the channels and their targets, and the
    uniqueness of the title and of the ids across the catalog.
 3. **The app's repository** (`appfair-lint`). The app declares GPL-2.0-or-later and includes
-   the GPL version 2 text. Every Rust source names its license, and
+   the GPL version 2 text for its code. All app-owned non-code resources, including translations, data, audio, and artwork use
+   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Put the SPDX notice in source art, generated SVGs and Fluent files. Keep credits beside
+   binary assets and formats without comments. Preserve third-party notices.
+   Every Rust source names its license, and
    `Day-appfair.toml` carries the identity the catalog publishes. `day-piece-appfair` is a
    crates.io dependency, the committed `Cargo.lock` locks its crates.io release, and the settings
    builder is given its provider. Run it yourself with
