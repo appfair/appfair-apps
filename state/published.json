@@ -42,12 +42,12 @@
         "google-play-store"
       ],
       "id": "org.appfair.app.Stanza-Redux",
-      "published": "2026-11-20T04:22:44Z",
+      "published": "2026-12-08T07:09:40Z",
       "repo": "https://github.com/Stanza-Redux/Stanza-Redux",
-      "run": "https://github.com/appfair/appfair-apps/actions/runs/44670700848",
-      "tag": "v2.2.8",
+      "run": "https://github.com/appfair/appfair-apps/actions/runs/48004910384",
+      "tag": "v2.2.15",
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-11-29T12:57:54Z"
+  "updated": "2026-12-08T07:09:40Z"
 }
