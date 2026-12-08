@@ -8,10 +8,10 @@
 
 token: Stanza-Redux
 title: Stanza Redux
-tag: v2.2.8
+tag: v2.2.15
 # The commit that tag points at. Since a tag can be moved afterwards, this is what every stage
 # checks out. `scripts/queue.py update Stanza-Redux` rewrites both lines.
-commit: d723ec9288f884a339f3fd5ad4d4bb2141d78b31
+commit: e6c49878d9c1ca39cb1ae2d22aa82b37eac44294
 
 # Where this app goes, keyed by the target that builds for it. policy.yaml lists the channels the
 # queue can publish to. Drop a line to keep the app off a channel.
