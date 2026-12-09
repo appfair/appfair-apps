@@ -1,14 +1,21 @@
-# Publish one app again, by hand: the pull request's stages, plus the signing and the upload.
+# Publish one app again, by hand: the pull request's stages, for a submission already on `main`.
 #
 #   plan, verify   this repository and the app's manifest. No app code, no secrets.
 #   build          runs the app's build. App code, no secrets.
 #   validate       reads what the build produced. No app code, no secrets.
-#   submit         signs each package, submits it, attaches it. Secrets, no app code.
+#   release        signs the Android packages and attaches them. Secrets, no app code.
+#   submit         signs each package and submits it to its store. Secrets, no app code.
+#   record         writes down the release, then what each store did.
 #
-# A submission is published from its own pull request (pr.yml), which merges once the stores have
-# taken it, so nothing here runs on a merge. This is the recovery path: a store that failed after
-# a partial upload, a lane that has to be run again, a version published from `main` without a
-# pull request.
+# A submission is published from its own pull request (pr.yml), which merges when the version is
+# released, so nothing here runs on a merge. This is the recovery path, and `scripts/queue.py
+# pending` lists what needs it:
+#
+#   -f app=<token> -f channel=<store>   a store that refused a version, asked again on its own.
+#                                       The release is left as it stands.
+#   -f app=<token> -f stores=false      the release alone: a version whose packages were not
+#                                       attached, or one merged without having been released.
+#   -f app=<token>                      the release and every store, as the pull request does.
 name: publish
 
 on:
@@ -20,10 +27,18 @@ on:
         type: string
       channel:
         description: >-
-          Publish to this channel alone, such as google-play-store. Empty publishes to every
-          channel the submission names, as a merge does.
+          Submit to this store alone, such as google-play-store, and leave the release as it
+          stands. Empty releases the version and submits it to every store the submission names,
+          as its pull request does.
         required: false
         type: string
+      stores:
+        description: >-
+          Submit to the stores as well. Off releases the version on the App Fair's own channels
+          and asks no store.
+        required: false
+        type: boolean
+        default: true
       lane:
         description: >-
           Run this fastlane lane instead of the channel's own, with `channel`. `ios submit`
@@ -56,6 +71,8 @@ jobs:
       build-matrix: ${{ steps.plan.outputs.build-matrix }}
       publish-matrix: ${{ steps.plan.outputs.publish-matrix }}
       count: ${{ steps.plan.outputs.count }}
+      releases: ${{ steps.plan.outputs.releases }}
+      publishes: ${{ steps.plan.outputs.publishes }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -69,6 +86,7 @@ jobs:
           python3 scripts/queue.py plan --app "${{ inputs.app }}" \
             ${{ inputs.channel && format('--channel {0}', inputs.channel) || '' }} \
             ${{ inputs.lane && format('--lane "{0}"', inputs.lane) || '' }} \
+            ${{ !inputs.stores && '--no-stores' || '' }} \
             ${{ !inputs.screenshots && '--no-screenshots' || '' }}
 
   # The pull request's checks, repeated against what is now on `main`.
@@ -232,39 +250,66 @@ jobs:
           allow-mismatch: ${{ inputs.allow-mismatch && 'true' || 'false' }}
           github-token: ${{ github.token }}
 
-  # Stage C, in submit.yml so the pull request and this workflow run the same one.
-  submit:
+  # Stage C, in the two workflows the pull request calls. Their jobs wait in the `store`
+  # environment at once, so a run that does both is approved once.
+  #
+  # The release, unless one store was asked for: that leaves the packages on the app's release
+  # as they are.
+  release:
     needs: [plan, validate]
-    if: needs.plan.outputs.count != '0'
-    uses: ./.github/workflows/submit.yml
+    if: needs.plan.outputs.count != '0' && needs.plan.outputs.releases != '0'
+    uses: ./.github/workflows/release.yml
     secrets: inherit
     with:
       matrix: ${{ needs.plan.outputs.matrix }}
+
+  submit:
+    needs: [plan, validate]
+    if: needs.plan.outputs.count != '0' && needs.plan.outputs.publishes != '0'
+    uses: ./.github/workflows/submit.yml
+    secrets: inherit
+    with:
       publish-matrix: ${{ needs.plan.outputs.publish-matrix }}
 
-  # The catalog's state is a file in this repository.
+  # The catalog's state is a file in this repository. The release is recorded as soon as it is
+  # done, without waiting for a store.
   record:
     name: record
-    needs: [plan, submit]
-    if: ${{ !cancelled() && needs.submit.result == 'success' && needs.plan.outputs.count != '0' }}
+    needs: [plan, release]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.releases != '0'
+      && (needs.release.result == 'success' || needs.release.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency:
-      group: record-state
-      cancel-in-progress: false
+      # To read which of this run's release jobs succeeded.
+      actions: read
     steps:
       - uses: actions/checkout@v7
-      - name: Record the publication
-        env:
-          MATRIX: ${{ needs.plan.outputs.matrix }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          python3 scripts/queue.py record --matrix "$MATRIX" --run-url "$RUN_URL"
-          git config user.name "appfair-bot"
-          git config user.email "bot@appfair.org"
-          git add state/published.json
-          git diff --cached --quiet && { echo "nothing changed"; exit 0; }
-          git commit -m "Record what run ${{ github.run_id }} published"
-          git push origin HEAD:main
+      - uses: ./.github/actions/record
+        with:
+          part: release
+          matrix: ${{ needs.plan.outputs.matrix }}
+          token: ${{ github.token }}
+
+  # What each store did, added once they have all answered: a store this run did not reach keeps
+  # the version it had. After `record`, which is skipped when one store was asked for.
+  stores:
+    name: stores
+    needs: [plan, submit, record]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.publishes != '0'
+      && (needs.submit.result == 'success' || needs.submit.result == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # To read which of this run's jobs succeeded.
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/record
+        with:
+          part: all
+          matrix: ${{ needs.plan.outputs.matrix }}
+          publish-matrix: ${{ needs.plan.outputs.publish-matrix }}
+          token: ${{ github.token }}

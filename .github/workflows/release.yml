@@ -1,0 +1,144 @@
+# The release, as one workflow both callers use: sign the validated Android packages with the
+# catalog's key and attach them to the app's own release. That is the App Fair's own publication.
+# The App Index at appfair.net offers the signed .apk for installation, and the F-Droid repository
+# at appfair.cloud, which is derived from the App Index, serves it.
+#
+# No store is asked here and none has to agree. The callers merge the pull request and record the
+# version as soon as this job succeeds, while submit.yml is still asking the stores, so a store
+# that refuses a version or takes days to review it holds nothing back.
+#
+# The job waits in the `store` environment for the same approval as submit.yml's jobs. They all
+# wait at once, so the reviewer who releases a submission is asked one time. An app with no
+# Android build has nothing to sign here, and its job is that approval. An .ipa is of use to
+# Apple alone, so the App Store's job signs and attaches it.
+#
+# Nothing here runs the app's code: it re-signs archives stage A produced.
+name: release
+
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: The per-app rows `queue.py plan` wrote, as JSON.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: release ${{ matrix.token }}
+    runs-on: ubuntu-latest
+    environment: store
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Say there is nothing to sign
+        if: ${{ !contains(matrix.targets, 'android-material') }}
+        run: >-
+          echo "${{ matrix.token }} has no Android build, so there is no package to attach here.
+          Approving this job is what releases ${{ matrix.tag }}."
+      - name: Collect the Android build
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        uses: actions/download-artifact@v8
+        with:
+          name: build-${{ matrix.token }}-android-material
+          path: packages
+      - if: ${{ contains(matrix.targets, 'android-material') }}
+        uses: daybrite/actions/.github/actions/setup-day-cli@v1
+        with:
+          version: ${{ matrix.day_version }}
+      # PyYAML reads policy.yaml, and cryptography signs the request the App Fair app mints its
+      # token with.
+      - name: Install Python dependencies
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        run: |
+          set -euo pipefail
+          for module in yaml cryptography; do
+            python3 -c "import $module" 2>/dev/null && continue
+            package=$([ "$module" = yaml ] && echo pyyaml || echo cryptography)
+            pip3 install --quiet --disable-pip-version-check "$package" \
+              || pip3 install --quiet --disable-pip-version-check --break-system-packages "$package"
+          done
+      - name: Normalize the signing inputs
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        env:
+          KEYSTORE_PROPERTIES_B64: ${{ secrets.KEYSTORE_PROPERTIES }}
+          KEY_ALIAS: ${{ secrets.DAY_ANDROID_KEY_ALIAS }}
+          STORE_PASS: ${{ secrets.DAY_KS_PASS }}
+          KEY_PASS: ${{ secrets.DAY_KEY_PASS }}
+        run: python3 scripts/signing_inputs.py
+      - name: Select the packages
+        id: pick
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          # The .aab first when there is one, as the store's job signs them, so each package
+          # keeps the name it has on the app's earlier releases.
+          all=()
+          apks=0
+          for file in "$PWD"/packages/*.aab; do all+=("$file"); done
+          for file in "$PWD"/packages/*.apk; do all+=("$file"); apks=$((apks + 1)); done
+          if [ "$apks" -eq 0 ]; then
+            echo "::error::the Android build of ${{ matrix.token }} holds no .apk, which is the package the App Fair's own channels install"
+            exit 1
+          fi
+          {
+            echo "package=${all[0]}"
+            echo "also<<EOF"
+            for file in "${all[@]:1}"; do echo "$file"; done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      # daybrite/actions' `sign-package`, which also signs in submit.yml and in the shared
+      # dayapp.yml workflow: `day sign apply` takes the key on the command line, so the app's
+      # [signing] tables are not read.
+      - name: Sign the packages
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        uses: daybrite/actions/.github/actions/sign-package@v1
+        with:
+          target: android-material
+          package: ${{ steps.pick.outputs.package }}
+          also-sign: ${{ steps.pick.outputs.also }}
+          keystore-b64: ${{ secrets.DAY_ANDROID_KEYSTORE_B64 || secrets.KEYSTORE_JKS }}
+          key-alias: ${{ env.APPFAIR_KEY_ALIAS }}
+          keystore-password: ${{ env.DAY_SIGN_STORE_PASS }}
+          key-password: ${{ env.DAY_SIGN_KEY_PASS }}
+      # The shared action deletes an .apk it could not sign, so that a store's upload is not held
+      # up by one. Here the .apk is the point.
+      - name: Check the .apk was signed
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        run: |
+          set -euo pipefail
+          ls -l packages
+          if ! ls packages/*.apk > /dev/null 2>&1; then
+            echo "::error::the .apk of ${{ matrix.token }} could not be signed on this runner, so the App Fair's own channels would have nothing to install"
+            exit 1
+          fi
+      # Under their published names, and kept with the run before anything is attached: an app
+      # that has not let the App Fair write to its releases still has its packages here.
+      - name: Gather the packages under their published names
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        run: python3 scripts/release_upload.py stage --dir packages --out release-assets
+      - name: Keep them as an artifact
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-${{ matrix.token }}-${{ matrix.tag }}
+          path: release-assets
+          if-no-files-found: error
+      - name: Attach them to ${{ matrix.tag }}
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        env:
+          # The App Fair app signs for itself and mints a token for the app's repository alone,
+          # for an hour.
+          APPFAIR_APP_PRIVATE_KEY: ${{ secrets.APPFAIR_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_upload.py upload \
+            --repo "${{ matrix.repo }}" --tag "${{ matrix.tag }}" --dir release-assets

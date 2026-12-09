@@ -1,10 +1,15 @@
 # appfair-apps
 
-The App Fair publishes apps to the App Store and Google Play from this repository. Each app has a
-metadata file under `apps/`. A pull request that adds or changes one builds the app and checks the
-build; an App Fair maintainer then approves the submission from that pull request, which signs the
-build with the App Fair's keys, uploads it to each store, and merges once the stores have taken
-it. The app's source stays in its own repository.
+The App Fair releases apps from this repository, and submits them to the App Store and Google
+Play. Each app has a metadata file under `apps/`. A pull request that adds or changes one builds
+the app and checks the build; an App Fair maintainer then approves the submission from that pull
+request. Approval releases the version: the build is signed with the App Fair's keys, the signed
+packages are attached to the app's own release, the pull request merges and the version is
+recorded. The [catalog at appfair.net](https://appfair.net) lists it from that record, and the
+[F-Droid repository](https://appfair.cloud/fdroid/repo), which is derived from the catalog,
+offers its Android package. The same approval submits the build to each store the file names.
+No store holds the release back: one that refuses a version, or reviews it for a week, is asked
+again on its own. The app's source stays in its own repository.
 
 ```yaml
 # apps/Faire-Games.yaml
@@ -24,9 +29,12 @@ file and the repository. The pipeline checks out the commit, not the tag, so mov
 review has no effect on what is built or published. `scripts/queue.py resolve --token Faire-Games
 --tag v2.0.1` prints the `tag` and `commit` lines.
 
-`distribution` lists the channels for each target. `policy.yaml` declares the channels the queue
-can publish to today (`apple-app-store`, `google-play-store`) and the ones it will grow into
-(`altstore`, `f-droid`, `samsung-galaxy-store`).
+`distribution` lists the targets the app is built for and the stores each build is submitted
+to. Every target is released, whatever is listed under it, and a target with an empty list
+(`android-material: []`) is released and submitted to no store. `policy.yaml` declares the stores
+the queue can submit to today (`apple-app-store`, `google-play-store`) and the ones it will grow
+into (`altstore`, `samsung-galaxy-store`). The F-Droid repository is not among them: it offers
+every released Android package, so there is nothing to submit to it.
 
 Everything else about the app (its name, icon, version, permissions, store listing and
 screenshots) comes from the app's repository at that commit.
@@ -35,19 +43,21 @@ screenshots) comes from the app's repository at that commit.
 
 Building a submitted app runs code its author wrote: `build.rs`, Gradle and Xcode build phases,
 and whatever its dependencies do at build time. Checking the result and signing it require none of
-that, so the pipeline splits into three jobs along that boundary.
+that, so the pipeline splits into three stages along that boundary.
 
 | stage | what it does | runs app code | holds secrets |
 |---|---|---|---|
 | **A, build** | checks the app out at the commit, lints it, packs it **unsigned** for each target | yes | no |
 | **B, validate** | reads the packages: inventory and digests, permissions against the manifest, provenance against the commit, comparison against the app's own release, the App Fair module in the app's binaries, virus scan | no | no |
-| **C, sign and submit** | signs the package with the App Fair's keys, uploads it to each channel, and attaches it to the app's own release beside the maintainer's | no | yes |
-| **keep** | leaves the signed packages as a run artifact | no | no |
-| **merge** | merges the pull request and records the publication | no | no |
+| **C, release** | signs the Android packages with the App Fair's keys, keeps them as a run artifact, and attaches them to the app's own release beside the maintainer's | no | yes |
+| **merge** | merges the pull request and records the version, once it is released | no | no |
+| **C, submit** | beside the release: signs the package for each store and uploads it there | no | yes |
+| **stores** | adds to the record what each store did | no | no |
 
-Stage A hands its packages to stage B, which opens them as archives. Stage C re-signs an archive
-and uploads it, with the key material named on the command line, so the submitted app's manifest
-cannot influence which credentials are read.
+Stage A hands its packages to stage B, which opens them as archives. Stage C re-signs an archive,
+with the key material named on the command line, so the submitted app's manifest cannot
+influence which credentials are read. Its two halves wait for the same approval and then run
+apart: the release does not ask a store, and the merge does not wait for one.
 
 Stages B and C read the app's manifest, store copy and translations through a sparse checkout.
 `policy.yaml` lists those paths. Source, build scripts and project files are left behind.
@@ -86,12 +96,15 @@ complete.
 - **Safety.** ClamAV over every file, and the provenance and SBOM beside the package checked
   against the commit the submission pins. A build from a dirty checkout is refused.
 
-**Stage C** requests the app's App Store profile from Apple, signs with `day sign apply` (which
-re-signs a package without rebuilding it), and uploads through the fastlane lanes `day store
-stage` generates from the app's listing. The lanes ask Apple for review and Google for a
-production rollout by default; `submit: false` under a channel uploads and stops.
+**Stage C** signs with `day sign apply`, which re-signs a package without rebuilding it. The
+release signs the `.apk` and the `.aab` with the App Fair's Android key and attaches them to the
+app's release; an `.apk` that could not be signed fails it, since that is the package the App
+Fair's own channels install. Each store's job requests what it needs (for the App Store, the
+app's profile from Apple), signs, and uploads through the fastlane lanes `day store stage`
+generates from the app's listing. The lanes ask Apple for review and Google for a production
+rollout by default; `submit: false` under a channel uploads and stops.
 
-Before signing, each channel asks its store what it already holds: Play refuses a version code
+Before signing, each store's job asks its store what it already holds: Play refuses a version code
 twice, and the App Store refuses a version whose record carries a language without What's New or
 screenshots. Both stop the run there, with the remedy named.
 
@@ -99,6 +112,40 @@ Each channel is then held to its own record. App Store Connect has to show the b
 attached to the version, and the version waiting for review; Google Play has to show the version
 code in the production track as a completed or in-progress release. A lane that finished happily
 while the store shows otherwise fails the job.
+
+## What is recorded
+
+A version is out when the App Fair has released it, so that is when the pull request merges and
+`state/published.json` records the version. The catalog at appfair.net is built from this file,
+and nothing in it waits for a store. The record's `tag` is the released version. `channels` names
+the stores that have taken a version of the app and `tags` which version each has:
+
+```json
+"Games-Fair": {
+  "tag": "v3.0.5",
+  "channels": ["apple-app-store", "google-play-store"],
+  "tags": { "apple-app-store": "v3.0.4", "google-play-store": "v3.0.5" }
+}
+```
+
+Here v3.0.5 is released, the catalog lists it and its Android package can be installed, Google
+Play has it, and the App Store still has v3.0.4. An app that no store has taken, or that names
+no store, is on record with `"channels": []`.
+
+The `merge` job runs as soon as the release job has finished, and reads from the run's own jobs
+whether the release succeeded (`scripts/queue.py outcome --part release`). The `stores` job runs
+when every store has answered and adds what each did. A store that failed keeps the version it
+had and is named in a comment on the pull request, with the command that asks it alone. A
+release whose `.apk` could not be attached, because the app has not let the App Fair write to
+its releases, is named there too: the version is listed without an Android package until it is.
+When the release failed and no store took the build, nothing merges and the pull request stays
+open with the failures on it.
+
+```sh
+python3 scripts/queue.py pending    # every release and every store that is behind
+gh workflow run publish.yml -f app=Games-Fair -f channel=apple-app-store   # one store, again
+gh workflow run publish.yml -f app=Games-Fair -f stores=false              # the release alone
+```
 
 ## The reviewer's comment
 
@@ -205,12 +252,13 @@ The short version:
    ```
 
    Each writes `apps/<token>.yaml` and validates it. Read the result before opening the pull
-   request: the title comes from the app's store listing, and the channel list covers every
-   channel the catalog publishes to.
+   request: the title comes from the app's store listing, and the store list covers every
+   store the catalog submits to. Remove one to stay off it.
 4. Watch the checks. When they are green, an App Fair maintainer approves the submission in the
    run itself, and the stages that hold the keys run from your pull request. The pull request
-   merges when the stores have taken the build, so an open pull request means the version has
-   not gone out yet.
+   merges when the version is released, a few minutes after the approval, so an open pull
+   request means the version has not gone out yet. The stores answer afterwards, and one that
+   refused the build is named in a comment on the pull request.
 
 ## Running the checks locally
 
@@ -224,6 +272,7 @@ python3 scripts/queue.py wiring                 # every workflow against the act
 python3 scripts/queue.py plan --app Faire-Games # what the workflows would build
 python3 scripts/queue.py review --app Faire-Games --offline   # the reviewer's comment
 python3 scripts/queue.py resolve --token Faire-Games --tag v2.0.1
+python3 scripts/queue.py pending                # the releases and stores behind their submission
 python3 scripts/queue.py add Faire-Games
 python3 scripts/queue.py update Faire-Games
 ```
@@ -284,12 +333,13 @@ These settings live in the repository rather than in a file:
   in the `store` environment as `APPFAIR_APP_PRIVATE_KEY`, beside the signing material, since it
   mints write tokens on other people's repositories. Each app's maintainer installs it on their repository, and the
   publishing run mints a one-hour token for that repository alone.
-- **A `store` environment with required reviewers.** The signing job names it, which keeps the
-  store secrets off the repository and is where a submission is approved: the run waits until one
-  of those reviewers releases it. Leave its deployment branches unrestricted, since the run that
-  waits is a pull request's.
+- **A `store` environment with required reviewers.** The release job and the stores' jobs name
+  it, which keeps the signing and store secrets off the repository and is where a submission is
+  approved: the run waits until one of those reviewers releases it. The jobs wait at once, so
+  that is one approval. Leave its deployment branches unrestricted, since the run that waits is
+  a pull request's.
 - **Branch protection on `main`** is optional here, since merging publishes nothing. When it is
-  on, the `merge` job has to be able to merge and the `record` job to push
+  on, the `merge` and `stores` jobs have to be able to merge and to push
   `state/published.json`, so let the Actions bot bypass the rule or drop the jobs.
 - **An `allow-mismatch` label**, named in `policy.yaml`. A maintainer applies it to a pull request
   whose comparison cannot pass for a known reason.
@@ -297,25 +347,32 @@ These settings live in the repository rather than in a file:
   must let the `GITHUB_TOKEN` write, so `comment.yml` can post the summary. A `workflow_run`
   workflow runs from the default branch, so the comment appears once `comment.yml` is on `main`.
 
-`workflow_dispatch` on the publish workflow republishes any app by token after a store-side
-failure, without a new commit.
+`workflow_dispatch` on the publish workflow publishes any app again by token, without a new
+commit: to one store alone with its `channel` input, after a store-side failure, or the release
+alone with `stores=false`.
 
 ## Layout
 
 ```text
 apps/<token>.yaml                one metadata file per app
-policy.yaml                      channels, submission rules, and stage B's settings
+policy.yaml                      stores, submission rules, and stage B's settings
 schema/app.schema.json           the same shape, for editors
 scripts/queue.py                 add, update, validate, plan, review, verify, inspect, compare,
-                                 audit, authorize, wiring, record, resolve, selftest
+                                 audit, authorize, wiring, outcome, record, attached, pending,
+                                 resolve, selftest
 scripts/signing_inputs.py        credential normalization for the signing stage
+scripts/release_upload.py        the signed packages, attached to the app's own release
 scripts/package_compare.py       the package comparison stage B runs
-state/published.json             what has been published, written by the publish workflow
+state/published.json             what has been released and which stores have it, written by
+                                 the pull request and publish workflows
 .github/actions/build-app        stage A
 .github/actions/validate-package stage B
-.github/actions/sign-submit      stage C (daybrite/actions' sign-package + store-upload, wrapped)
-.github/workflows/               checks, pr (A + B), publish (A + B + C + record),
-                                 comment (the reviewer's summary)
+.github/actions/sign-submit      stage C for a store (daybrite/actions' sign-package +
+                                 store-upload, wrapped)
+.github/actions/record           merges the pull request and writes state/published.json
+.github/workflows/               checks, pr and publish (A + B + C + the record), release and
+                                 submit (stage C's two halves, called by both), comment (the
+                                 reviewer's summary), adp (the iOS marketplace's packages)
 ```
 
 ## Release dependency policy

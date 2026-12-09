@@ -19,8 +19,19 @@ tag-pattern: '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 # every stage checks out the commit and compares the tag against it.
 commit-pattern: '^[0-9a-f]{40}$'
 
-# The channels an app can be published to, listed in a submission under the target that builds
-# for them. A target can feed more than one channel.
+# The stores an app can be submitted to, listed in a submission under the target that builds for
+# them. A target can feed more than one, and can list none: `android-material: []` is built,
+# released and submitted nowhere.
+#
+# A store is not what publishes a version. The queue releases every submission itself, once a
+# reviewer approves it: it signs the packages, attaches them to the app's own release and records
+# the version, and the catalog at appfair.net lists it from that record. Each store is then asked
+# on its own, beside the release. One that refuses a version, or takes days to review it, holds
+# nothing back; it is asked again with the publish workflow's `channel` input.
+#
+# The App Fair's F-Droid repository (https://appfair.cloud/fdroid/repo) is not in this list. It
+# is derived from the catalog and offers every released Android package, so there is nothing to
+# submit to it and nothing for a submission to name.
 #
 # `lane` submits the build for review and distribution. `hold-lane` uploads without submitting,
 # for a submission that sets `submit: false`.
@@ -48,10 +59,6 @@ channels:
   altstore:
     target: ios-uikit
     options: [submit]
-    status: planned
-  f-droid:
-    target: android-material
-    options: []
     status: planned
   samsung-galaxy-store:
     target: android-material
@@ -163,9 +170,15 @@ screenshots:
 # the maintainer published. They carry the build flavor in their names
 # (`games-fair-appfair-android-material.aab`), so nothing of the maintainer's is replaced.
 #
+# The release job attaches the Android packages, and no store is asked first: the signed .apk is
+# what the App Index offers for installation and what the F-Droid repository serves. An .ipa is
+# of use to Apple alone, so the App Store's job attaches it once the App Store has it.
+#
 # It takes write access to the app's repository, granted to the account below. An app that has
-# granted nothing still publishes: `on-missing-access: warn` leaves the signed packages as a
-# workflow artifact to attach by hand, where `error` would stop the submission.
+# granted nothing is still released and recorded: `on-missing-access: warn` leaves the signed
+# packages as a workflow artifact to attach by hand, where `error` would stop the release. Until
+# they are attached the catalog lists the version without an Android package, and the pull
+# request says so.
 #
 # Once every package is on the release, a pre-release is marked as the latest one, so
 # `releases/latest/download/<name>` answers between a tag and its publication.

@@ -74,26 +74,23 @@
     },
     "distribution": {
       "type": "object",
-      "description": "Where this app is published, keyed by the target that builds for it. Each target is built once and each channel under it gets a submission. policy.yaml declares the channels; apple-app-store and google-play-store work today.",
+      "description": "What is built, keyed by target, and the stores each build is submitted to. Every target is built once and released on the App Fair's own channels (the catalog at appfair.net and the F-Droid repository derived from it) as soon as a reviewer approves the submission. Each store listed under it is then asked on its own, and none holds the release back. An empty list releases the build and submits it to no store. policy.yaml declares the stores; apple-app-store and google-play-store work today.",
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
         "android-material": {
           "type": "array",
-          "minItems": 1,
           "uniqueItems": true,
           "items": {
             "enum": [
-              "f-droid",
               "google-play-store",
               "samsung-galaxy-store"
             ]
           },
-          "description": "The channels that take the android-material package."
+          "description": "The stores that take the android-material package. Empty for none."
         },
         "ios-uikit": {
           "type": "array",
-          "minItems": 1,
           "uniqueItems": true,
           "items": {
             "enum": [
@@ -101,7 +98,7 @@
               "apple-app-store"
             ]
           },
-          "description": "The channels that take the ios-uikit package."
+          "description": "The stores that take the ios-uikit package. Empty for none."
         }
       }
     },
@@ -142,12 +139,6 @@
           "description": "Whether this channel is asked to review and distribute the build. Defaults to true, which is what publishing means. Set it to false to upload the build and leave it alone: on the App Store that leaves the version in Prepare for Submission, and on Play it lands in the internal track as a draft."
         }
       }
-    },
-    "f-droid": {
-      "type": "object",
-      "description": "Settings for the f-droid channel, for an app whose distribution sends it there. This channel is planned; the queue cannot publish to it yet.",
-      "additionalProperties": false,
-      "properties": {}
     },
     "samsung-galaxy-store": {
       "type": "object",

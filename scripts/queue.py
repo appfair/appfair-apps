@@ -9,7 +9,8 @@ locally and tested:
     scripts/queue.py plan --changed-from origin/main  # the build matrix for a pull request
     scripts/queue.py verify --app Faire-Games --metadata day-metadata.json
     scripts/queue.py authorize Faire-Games --actor someone --base origin/main
-    scripts/queue.py record --app Faire-Games --stores apple,play --run-url https://…
+    scripts/queue.py record --app Faire-Games --channels google-play-store --run-url https://…
+    scripts/queue.py pending                          # what is behind its submission
     scripts/queue.py selftest                         # the cases below, offline
 
 PyYAML is the one dependency, and GitHub runners have it. Errors print as GitHub annotations
@@ -332,13 +333,15 @@ def validate_app(app: App, policy: Policy, others: list[App] | None = None) -> l
         )
 
     # Where the app goes, under the target that builds for it. A channel listed under the wrong
-    # target is caught by the shape of the file, and a target can feed several channels.
+    # target is caught by the shape of the file, and a target can feed several channels. Every
+    # target is released on the App Fair's own channels whatever it lists, so a target can also
+    # list no store at all.
     distribution = data.get("distribution")
     used_channels: list[str] = []
     if not isinstance(distribution, dict) or not distribution:
         bad(
-            "distribution is required: the channels this app is published to, under the target "
-            f"that builds for them ({', '.join(policy.buildable_targets)})"
+            "distribution is required: the targets this app is built for, each with the stores "
+            f"it is submitted to ({', '.join(policy.buildable_targets)})"
         )
         distribution = {}
     for target, channels in distribution.items():
@@ -348,8 +351,11 @@ def validate_app(app: App, policy: Policy, others: list[App] | None = None) -> l
                 f"from ({', '.join(policy.buildable_targets)})"
             )
             continue
-        if not isinstance(channels, list) or not channels:
-            bad(f"distribution.{target} must list at least one channel")
+        if not isinstance(channels, list):
+            bad(
+                f"distribution.{target} must be a list of channels; `[]` releases the build on "
+                "the App Fair's own channels and submits it to no store"
+            )
             continue
         for channel in channels:
             if not isinstance(channel, str) or channel not in known_channels:
@@ -472,6 +478,16 @@ def app_channels(app: App, policy: Policy) -> list[tuple[str, Channel]]:
     return out
 
 
+def app_targets(app: App, policy: Policy) -> list[str]:
+    """Every target this submission is built for. Each is released, whether or not a store is
+    listed under it."""
+    return sorted(
+        str(target)
+        for target in (app.data.get("distribution") or {})
+        if target in policy.buildable_targets
+    )
+
+
 def published_id(app: App, policy: Policy) -> str:
     """The bundle id this app publishes under.
 
@@ -553,7 +569,7 @@ def matrix_entry(app: App, policy: Policy) -> dict:
         # Only the catalog's flavor is built here; the app's own build belongs to its repository.
         "flavor": policy.flavor,
         "flavors_only": True,
-        "targets": ",".join(sorted({target for target, _ in pairs})),
+        "targets": ",".join(app_targets(app, policy)),
         "channels": ",".join(channel.name for _, channel in pairs),
         "day_version": policy.day_version,
         # Whether the stores' screenshots are replaced: the file's `screenshots`, true unless it
@@ -572,7 +588,7 @@ def build_rows(entry: dict, policy: Policy) -> list[dict]:
 
 
 def publish_rows(app: App, entry: dict, policy: Policy) -> list[dict]:
-    """One row per channel: the signing and upload of its target's package."""
+    """One row per store channel: the signing and upload of its target's package."""
     rows = []
     for target, channel in app_channels(app, policy):
         settings = app.data.get(channel.name) or {}
@@ -636,8 +652,15 @@ def cmd_plan(args: argparse.Namespace) -> int:
     publishes = [
         row for app, entry in zip(apps, entries) for row in publish_rows(app, entry, policy)
     ]
+    # The release alone, for a version that goes out on the App Fair's own channels without a
+    # store being asked again.
+    if getattr(args, "no_stores", False):
+        if args.channel or args.lane:
+            Problem("plan", "--no-stores submits to no store, so it takes no --channel or --lane").emit()
+            return 1
+        publishes = []
     # One channel, for publishing again after a store-side failure without repeating the upload
-    # the other channel already accepted.
+    # the other channel already accepted. The release is left as it stands.
     if args.channel:
         publishes = [row for row in publishes if row["channel"] == args.channel]
         if not publishes:
@@ -657,10 +680,10 @@ def cmd_plan(args: argparse.Namespace) -> int:
     build_matrix = json.dumps({"include": builds}, separators=(",", ":"))
     publish_matrix = json.dumps({"include": publishes}, separators=(",", ":"))
     summary = [
-        "| app | token | tag | targets | channels |",
+        "| app | token | tag | targets | stores |",
         "|---|---|---|---|---|",
     ] + [
-        f"| {e['title']} | `{e['token']}` | `{e['tag']}` | {e['targets']} | {e['channels']} |"
+        f"| {e['title']} | `{e['token']}` | `{e['tag']}` | {e['targets']} | {e['channels'] or 'none'} |"
         for e in entries
     ]
     if not entries:
@@ -674,6 +697,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
             fh.write(f"publish-matrix={publish_matrix}\n")
             fh.write(f"count={len(entries)}\n")
             fh.write(f"builds={len(builds)}\n")
+            # The apps whose signed packages are attached and recorded: none when one channel
+            # was asked for, which leaves the release as it stands.
+            fh.write(f"releases={0 if args.channel else len(entries)}\n")
             fh.write(f"publishes={len(publishes)}\n")
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
@@ -1488,8 +1514,9 @@ tag: {tag}
 # checks out. `scripts/queue.py update {token}` rewrites both lines.
 commit: {commit}
 
-# Where this app goes, keyed by the target that builds for it. policy.yaml lists the channels the
-# queue can publish to. Drop a line to keep the app off a channel.
+# What is built, and the stores each build is submitted to. Every target here is released on the
+# App Fair's own channels as soon as it is approved, whatever a store decides. policy.yaml lists
+# the stores. Drop a line to keep the app off a store; a target left with `[]` goes to none.
 distribution:
 {distribution}
 """
@@ -1895,23 +1922,203 @@ def cmd_authorize(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------------------------
 
 
+def read_jobs(path: Path) -> list[dict]:
+    """A run's jobs as the Actions API lists them: one document, or one job to a line."""
+    text = path.read_text()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        data = [json.loads(line) for line in text.splitlines() if line.strip()]
+    if isinstance(data, dict):
+        data = data.get("jobs", [])
+    return [job for job in data if isinstance(job, dict)]
+
+
+def job_results(jobs: list[dict], name: str) -> list:
+    """The conclusions of the run's jobs called `name`. A workflow that calls another puts its
+    own job's name and ` / ` before the called one's, so the name is matched whole or as that
+    ending."""
+    return [
+        job.get("conclusion")
+        for job in jobs
+        if str(job.get("name", "")) == name or str(job.get("name", "")).endswith(" / " + name)
+    ]
+
+
+def release_outcomes(rows: list[dict], jobs: list[dict]) -> tuple[list[str], list[str]]:
+    """The apps this run released and the ones whose release failed, from the run's jobs.
+
+    release.yml names its job `release <token>`. A run that submits to one store again has no
+    such job, and its apps are in neither list: the release they have is left as it stands.
+    """
+    done: list[str] = []
+    failed: list[str] = []
+    for row in rows:
+        results = job_results(jobs, f"release {row['token']}")
+        if results:
+            (done if all(result == "success" for result in results) else failed).append(row["token"])
+    return done, failed
+
+
+def channel_outcomes(rows: list[dict], jobs: list[dict]) -> tuple[dict, dict]:
+    """The stores that took each app's build and the ones that did not, from a run's jobs.
+
+    submit.yml names its job `publish <token> → <channel>`. A store took the build when its job
+    succeeded: the job ends by asking the store what it holds, so a lane that finished while the
+    store shows otherwise is a failed job.
+    """
+    took: dict[str, list[str]] = {}
+    left: dict[str, list[str]] = {}
+    for row in rows:
+        results = job_results(jobs, f"publish {row['token']} → {row['channel']}")
+        side = took if results and all(result == "success" for result in results) else left
+        side.setdefault(row["token"], []).append(row["channel"])
+    return took, left
+
+
+def outcome_text(token: str, tag: str, released: bool | None, done: list[str], owed: list[str]) -> list[str]:
+    """What became of one app in a run, in the words the pull request carries. `released` is
+    None for a run that made no release."""
+    stores = ", ".join(done)
+    if released is not False and not owed:
+        if released is None:
+            return [f"`{token}` {tag} is on {stores}."]
+        return [f"`{token}` {tag} is released" + (f", and on every store it names: {stores}." if done else ".")]
+    if not released and not done:
+        if released is None:
+            return [f"{', '.join(owed)} did not take `{token}` {tag}, so nothing is recorded. The run has the failure."]
+        return [
+            f"`{token}` {tag} was not released"
+            + (f", and {', '.join(owed)} did not take it" if owed else "")
+            + ", so nothing is recorded. The run has the failure."
+        ]
+    parts = [f"### `{token}` {tag} is out in part"]
+    if released:
+        parts.append("It is released: the catalog lists the version, whatever the stores decide.")
+    elif released is False:
+        parts += [
+            "It was not released. The release job failed, so this run attached no signed package"
+            f" to the app's release. It is recorded as published to {stores}. Release it again"
+            " without asking the stores:",
+            f"```sh\ngh workflow run publish.yml -f app={token} -f stores=false\n```",
+        ]
+    if owed:
+        commands = "\n".join(f"gh workflow run publish.yml -f app={token} -f channel={channel}" for channel in owed)
+        parts += [
+            f"{', '.join(owed)} did not take the build, and the run has the failure. Once its"
+            " cause is fixed, submit to that store alone:",
+            f"```sh\n{commands}\n```",
+        ]
+        if "apple-app-store" in owed:
+            parts.append(
+                "Add `-f lane=\"ios submit\"` when App Store Connect already has this build: the"
+                " usual lane would upload the same build number again and be refused."
+            )
+    parts.append("`scripts/queue.py pending` lists everything that is behind.")
+    return "\n\n".join(parts).split("\n")
+
+
+def cmd_outcome(args: argparse.Namespace) -> int:
+    """What a run came to, for the jobs that merge and record: which apps it released, and which
+    stores took their builds.
+
+    The release and the stores are read apart, because neither waits for the other. `--part
+    release` reads the release alone, for the job that merges while the stores are still being
+    asked.
+    """
+    try:
+        apps = json.loads(args.matrix).get("include", []) if args.matrix else []
+        rows = json.loads(args.publish_matrix).get("include", []) if args.publish_matrix else []
+        jobs = read_jobs(Path(args.jobs))
+    except (OSError, ValueError, AttributeError) as error:
+        Problem("outcome", f"cannot read the run's jobs or its matrices: {error}").emit()
+        return 1
+    if args.part == "release":
+        rows = []
+    if not apps and not rows:
+        Problem("outcome", "--matrix and --publish-matrix hold no app or channel to look for").emit()
+        return 1
+    done, undone = release_outcomes(apps, jobs)
+    took, left = channel_outcomes(rows, jobs)
+    tags = {row["token"]: row.get("tag", "") for row in [*apps, *rows]}
+    lines: list[str] = []
+    for token in sorted(tags):
+        released = True if token in done else False if token in undone else None
+        if released is None and token not in took and token not in left:
+            continue
+        if lines:
+            lines.append("")
+        lines += outcome_text(token, tags[token], released, took.get(token, []), left.get(token, []))
+    summary = "\n".join(lines) + "\n"
+    if args.summary:
+        Path(args.summary).write_text(summary)
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as fh:
+            fh.write(f"released={json.dumps(sorted(done), separators=(',', ':'))}\n")
+            fh.write(f"unreleased={json.dumps(sorted(undone), separators=(',', ':'))}\n")
+            fh.write(f"published={json.dumps(took, separators=(',', ':'), sort_keys=True)}\n")
+            fh.write(f"failed={json.dumps(left, separators=(',', ':'), sort_keys=True)}\n")
+            # The apps that are out somewhere, which is what there is to merge and record.
+            fh.write(f"count={len(set(done) | set(took))}\n")
+            fh.write(f"complete={'true' if not left and not undone else 'false'}\n")
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step_summary:
+        with open(step_summary, "a") as fh:
+            fh.write(summary)
+    print(summary, end="")
+    return 0
+
+
+def channel_tags(record: dict) -> dict[str, str]:
+    """The tag each store of a record has. A record written before stores were told apart names
+    one tag, which every channel it lists had taken."""
+    tags = record.get("tags")
+    if isinstance(tags, dict):
+        return {str(channel): str(tag) for channel, tag in tags.items()}
+    return {str(channel): str(record.get("tag", "")) for channel in record.get("channels") or []}
+
+
 def cmd_record(args: argparse.Namespace) -> int:
-    """Record one publication, or every app in a plan's matrix, in state/published.json."""
+    """Record one app, or every app in a plan's matrix, in state/published.json.
+
+    A record's `tag` is the version that is out: the one the App Fair released, which is what
+    the catalog lists. `tags` names the version each store has taken, and `channels` those
+    stores. A store this run did not reach keeps the tag it had, so a store can be a version
+    behind, or have nothing at all, without holding the release back.
+    """
     if args.matrix:
         rows = json.loads(args.matrix).get("include", [])
         if not rows:
             Problem("record", "--matrix holds no rows to record").emit()
             return 1
+        # With --released or --published, only what the run's own jobs showed: the apps it
+        # released, and the stores that took each build.
+        took = json.loads(args.published) if getattr(args, "published", "") else None
+        released = json.loads(args.released) if getattr(args, "released", "") else None
+        recorded = 0
         for row in rows:
+            token = row.get("token", "")
+            channels = row.get("channels", "")
+            if took is not None or released is not None:
+                channels = ",".join((took or {}).get(token, []))
+                if not channels and token not in (released or []):
+                    continue
             one = argparse.Namespace(
-                app=row.get("token", ""),
+                app=token,
                 tag=row.get("tag", ""),
-                channels=row.get("channels", ""),
+                channels=channels,
                 run_url=args.run_url,
                 matrix="",
+                published="",
+                released="",
             )
             if cmd_record(one):
                 return 1
+            recorded += 1
+        if not recorded:
+            Problem("record", "nothing here was released or taken by a store, so there is nothing to record").emit()
+            return 1
         return 0
     app = next((a for a in catalog() if a.token == args.app), None)
     if app is None:
@@ -1922,19 +2129,153 @@ def cmd_record(args: argparse.Namespace) -> int:
         state = json.loads(STATE.read_text())
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     policy = Policy.load()
-    state.setdefault("apps", {})[app.token] = {
+    tag = args.tag or app.data.get("tag", "")
+    # What the stores had, for the ones the submission still names: a store dropped from the
+    # file leaves the record with it.
+    named = {channel.name for _, channel in app_channels(app, policy)}
+    before = state.setdefault("apps", {}).get(app.token) or {}
+    tags = {channel: was for channel, was in channel_tags(before).items() if channel in named}
+    tags.update({channel: tag for channel in (args.channels or "").split(",") if channel})
+    # A store that takes a version after its release leaves the time of the release alone.
+    same = before.get("tag") == tag and bool(before.get("published"))
+    record = {
         "title": app.data.get("title", app.token),
         "id": published_id(app, policy),
         "repo": app.repo_url,
-        "tag": args.tag or app.data.get("tag", ""),
-        "channels": sorted(c for c in (args.channels or "").split(",") if c),
-        "published": now,
-        "run": args.run_url or "",
+        "tag": tag,
+        "channels": sorted(tags),
+        "tags": tags,
+        "published": before["published"] if same else now,
+        "run": args.run_url or before.get("run", ""),
     }
+    stores = ", ".join(sorted(tags)) or "no store"
+    # Written only when something changed, so recording a run twice leaves one commit and the
+    # catalog is not rebuilt for nothing.
+    if {**record, "run": before.get("run", "")} == before:
+        print(f"{app.token} {tag} ({stores}) is already recorded")
+        return 0
+    state["apps"][app.token] = record
     state["updated"] = now
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
-    print(f"recorded {app.token} {state['apps'][app.token]['tag']} → {relative(STATE)}")
+    print(f"recorded {app.token} {tag} ({stores}) → {relative(STATE)}")
+    return 0
+
+
+def pending_releases(apps: list[App], state: dict) -> list[tuple[str, str, str]]:
+    """Every submission whose tag is not the one on record: the token, the tag on record (empty
+    for none), and the tag the submission names."""
+    out = []
+    for app in apps:
+        has = str(((state.get("apps") or {}).get(app.token) or {}).get("tag", ""))
+        want = str(app.data.get("tag", ""))
+        if has != want:
+            out.append((app.token, has, want))
+    return out
+
+
+def pending_channels(apps: list[App], state: dict, policy: Policy) -> list[tuple[str, str, str, str]]:
+    """Every store a submission names that has not taken the submission's tag: the token, the
+    store, the tag it has (empty for none), and the tag it is owed."""
+    out = []
+    for app in apps:
+        tags = channel_tags((state.get("apps") or {}).get(app.token) or {})
+        want = str(app.data.get("tag", ""))
+        for _, channel in app_channels(app, policy):
+            if tags.get(channel.name, "") != want:
+                out.append((app.token, channel.name, tags.get(channel.name, ""), want))
+    return out
+
+
+def cmd_pending(_args: argparse.Namespace) -> int:
+    """List what is behind its submission: a version that is not released, and each store that
+    has not taken the version, with the command that catches it up. A version is recorded when
+    it is released and no store holds that back, so this is where a store that refused it is
+    found."""
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    apps = catalog()
+    unreleased = pending_releases(apps, state)
+    behind = pending_channels(apps, state, Policy.load())
+    if not unreleased and not behind:
+        print("every submission is released, and every store has the version its submission names")
+        return 0
+    for token, has, want in unreleased:
+        print(f"{token}: the record has {has or 'nothing'}, and apps/{token}.yaml names {want}")
+        print(f"    gh workflow run publish.yml -f app={token} -f stores=false")
+    for token, channel, has, want in behind:
+        print(f"{token}: {channel} has {has or 'nothing'}, and apps/{token}.yaml names {want}")
+        print(f"    gh workflow run publish.yml -f app={token} -f channel={channel}")
+    return 0
+
+
+def publisher_packages(owner_repo: str, tag: str, uploader: str) -> list[str] | None:
+    """The .apk files on an app's release that the App Fair attached, or None when the release
+    could not be read."""
+    status, body = github_api(f"https://api.github.com/repos/{owner_repo}/releases/tags/{tag}")
+    if status != 200 or not isinstance(body, dict):
+        return None
+    return sorted(
+        str(asset.get("name"))
+        for asset in body.get("assets") or []
+        if str(asset.get("name", "")).lower().endswith(".apk")
+        and str((asset.get("uploader") or {}).get("login", "")).lower() == uploader.lower()
+    )
+
+
+def cmd_attached(args: argparse.Namespace) -> int:
+    """Say which released apps have no installable package on their release.
+
+    The release job signs the Android package either way. It reaches the app's release only when
+    the app has let the App Fair write there, and without it the App Index offers no package and
+    the F-Droid repository leaves the app out. The run's log holds that as a warning; this puts
+    it on the pull request, with what to do. It never fails: the version is released.
+    """
+    rows = json.loads(args.matrix).get("include", [])
+    released = json.loads(args.released) if args.released else None
+    conf = load_yaml(ROOT / "policy.yaml").get("release-upload") or {}
+    slug = str(conf.get("app") or "app-fair-publisher")
+    notes: list[str] = []
+    for row in rows:
+        token, repo, tag = row.get("token", ""), row.get("repo", ""), row.get("tag", "")
+        if released is not None and token not in released:
+            continue
+        if "android-material" not in str(row.get("targets", "")).split(","):
+            continue
+        found = publisher_packages(repo, tag, f"{slug}[bot]")
+        if found is None:
+            print(f"{token}: the release for {tag} could not be read, so nothing is said about it")
+        elif found:
+            print(f"{token} {tag} carries {', '.join(found)}")
+        else:
+            notes += [
+                f"### `{token}` {tag} has no installable Android package",
+                "",
+                f"The version is released and the catalog lists it. Its signed `.apk` is not on"
+                f" {repo}'s release, so the App Index offers no Android package for it and the"
+                f" F-Droid repository leaves the app out. The signed packages are in this run's"
+                f" `release-assets-{token}-{tag}` artifact.",
+                "",
+                f"The App Fair attaches them once it can write to the repository's releases:"
+                f" install https://github.com/apps/{slug} on {repo}, then release again without"
+                " asking the stores:",
+                "",
+                "```sh",
+                f"gh workflow run publish.yml -f app={token} -f stores=false",
+                "```",
+                "",
+            ]
+    text = "\n".join(notes)
+    if args.summary and notes:
+        Path(args.summary).write_text(text)
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as fh:
+            fh.write(f"missing={'true' if notes else 'false'}\n")
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step_summary and notes:
+        with open(step_summary, "a") as fh:
+            fh.write(text)
+    print(text, end="")
     return 0
 
 
@@ -2754,7 +3095,7 @@ CASES: list[tuple[str, str, str]] = [
     ),
     (
         "a channel that is still on the way",
-        "    - google-play-store|    - f-droid",
+        "    - google-play-store|    - samsung-galaxy-store",
         "on the way and cannot be published to yet",
     ),
     (
@@ -2763,9 +3104,9 @@ CASES: list[tuple[str, str, str]] = [
         "takes a ios-uikit package",
     ),
     (
-        "a target with no channel at all",
-        "  android-material:\n    - google-play-store|  android-material: []",
-        "must list at least one channel",
+        "a target whose stores are not a list",
+        "  android-material:\n    - google-play-store|  android-material: google-play-store",
+        "must be a list of channels",
     ),
     ("nowhere to publish", "distribution:|distributions:", "distribution is required"),
     ("a misspelled key", "title: Fair Games|titel: Fair Games", "unknown key"),
@@ -2837,6 +3178,10 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
                 print(f"     wanted {want!r}, got: {messages or '(no problems)'}")
 
     check("a valid submission", GOOD, None)
+    # Released on the App Fair's own channels, and submitted to no store.
+    storeless = GOOD.replace("  android-material:\n    - google-play-store", "  android-material: []")
+    assert storeless != GOOD
+    check("a target that goes to no store", storeless, None)
     for name, edit, want in CASES:
         old, new = edit.split("|", 1)
         old, new = old.replace("\\n", "\n"), new.replace("\\n", "\n")
@@ -3323,6 +3668,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--channel", help="publish to this channel alone, for a re-run")
     p.add_argument("--lane", help="run this fastlane lane instead of the channel's, with --channel")
     p.add_argument("--no-screenshots", action="store_true", help="leave the stores' screenshots alone this run")
+    p.add_argument("--no-stores", action="store_true", help="release without submitting to any store")
     p.set_defaults(func=cmd_plan)
 
     p = sub.add_parser("review", help="summarize the source changes a submission proposes")
@@ -3379,9 +3725,42 @@ def main(argv: list[str] | None = None) -> int:
         help="a plan's per-app matrix as JSON, recording every row in it instead of one --app",
     )
     p.add_argument("--tag")
-    p.add_argument("--channels", help="comma-separated channel names this run published to")
+    p.add_argument("--channels", help="comma-separated stores that have taken this version")
+    p.add_argument(
+        "--released",
+        default="",
+        help="with --matrix: `outcome`'s JSON list of the apps the run released",
+    )
+    p.add_argument(
+        "--published",
+        default="",
+        help="with --matrix: `outcome`'s JSON of the stores that took each app's build. With "
+        "either, an app that was neither released nor taken by a store is left out",
+    )
     p.add_argument("--run-url")
     p.set_defaults(func=cmd_record)
+
+    p = sub.add_parser("outcome", help="what a run released and which stores took it, from its jobs")
+    p.add_argument("--jobs", required=True, help="the run's jobs as the Actions API lists them")
+    p.add_argument("--matrix", default="", help="the plan's per-app matrix as JSON")
+    p.add_argument("--publish-matrix", default="", help="the plan's per-channel matrix as JSON")
+    p.add_argument(
+        "--part",
+        choices=["release", "all"],
+        default="all",
+        help="`release` reads the release alone, while the stores are still being asked",
+    )
+    p.add_argument("--summary", help="write what is left to do here, for the pull request")
+    p.set_defaults(func=cmd_outcome)
+
+    p = sub.add_parser("pending", help="the releases and the stores that are behind a submission")
+    p.set_defaults(func=cmd_pending)
+
+    p = sub.add_parser("attached", help="which released apps have no installable package attached")
+    p.add_argument("--matrix", required=True, help="the plan's per-app matrix as JSON")
+    p.add_argument("--released", default="", help="`outcome`'s JSON list, to look at those alone")
+    p.add_argument("--summary", help="write what to do about it here, for the pull request")
+    p.set_defaults(func=cmd_attached)
 
     p = sub.add_parser("inspect", help="write down what a package contains")
     p.add_argument("--package", required=True, help="the .aab, .apk or .ipa to read")

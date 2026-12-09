@@ -180,9 +180,14 @@ Installing it also matters for a staged release: the same access marks your pre-
 latest release once the catalog has published it. Without the install, a pre-release stays one
 and `releases/latest` keeps answering with the version before it.
 
-Granting it is optional. Without it the app is still built, signed and published to the stores;
-the packages are left as the `release-assets-<token>-<tag>` artifact on the publish run, to
-attach by hand. That artifact is written on every run, whether or not the upload followed.
+Granting it is what puts your app's Android package in the App Fair's own channels. The catalog
+at appfair.net offers the signed `.apk` on your release for installation, and the [F-Droid
+repository](https://appfair.cloud/fdroid/repo), which is derived from the catalog, serves it.
+Without the install the version is still built, signed, released, listed in the catalog and
+submitted to the stores, but the catalog has no package to offer and the F-Droid repository
+leaves the app out; the pull request says so. The packages are left as the
+`release-assets-<token>-<tag>` artifact on the run, to attach by hand. That artifact is written
+on every run, whether or not the upload followed.
 
 The upload replaces only assets that account uploaded. An asset published by anyone else keeps
 its place, and the run says so and carries on.
@@ -222,7 +227,7 @@ apple-app-store:                                   # optional, per channel
 
 `scripts/queue.py add <token>` writes this file from the app's latest release, or from its
 highest tag when GitHub reports no release. It takes the title from the app's store listing and
-lists every channel the catalog publishes to. `scripts/queue.py update <token>` moves an existing
+lists every store the catalog submits to. `scripts/queue.py update <token>` moves an existing
 submission to the latest release, rewriting the `tag` and `commit` lines and leaving the rest of
 the file alone. Both take `--tag` for a particular release, and both stop after writing and
 validating the file. They read the app's tags over the network and touch nothing else.
@@ -261,15 +266,26 @@ The tag remains because release assets hang off it and because it names the vers
 no longer points at the pinned commit, the checks report it, and the submission is either updated
 or taken up with the maintainer.
 
-### The channels
+### The release, and the stores
 
-`policy.yaml` declares them. Today:
+Every submission is released, whatever `distribution` lists under its targets. Once a maintainer
+approves it, the Android packages are signed and attached to your release, the pull request
+merges and the version is recorded. The catalog at appfair.net lists the version from that
+record, and the F-Droid repository offers the signed `.apk`. None of this asks a store, and none
+of it waits for one.
+
+`distribution` then says which stores each build is also submitted to. `policy.yaml` declares
+them. Today:
 
 | channel | target | what it does | settings |
 |---|---|---|---|
 | `apple-app-store` | `ios-uikit` | submits the build for App Review | `submit`, `profile-secret` |
 | `google-play-store` | `android-material` | submits the build to the production track | `submit` |
-| `altstore`, `f-droid`, `samsung-galaxy-store` | | declared but not yet implemented; a submission naming one is rejected with that message | |
+| `altstore`, `samsung-galaxy-store` | | declared but not yet implemented; a submission naming one is rejected with that message | |
+
+A target can list no store: `android-material: []` is built, released and submitted nowhere. The
+F-Droid repository is not in the table because there is nothing to submit to it. It offers every
+released Android package.
 
 An approved submission asks Apple to review the build and Google to review and roll it out to
 production, with no setting to say so. Releasing on the App Store stays manual, since an approved
@@ -387,15 +403,19 @@ eighth waits for an App Fair maintainer.
    | App Fair module | a `libdayapp.so` or an iOS executable without the `day-piece-appfair/<version>` marker, or with a version below the minimum |
    | scan | ClamAV finding something |
 
-8. **The submission** (stage C), behind the `store` environment's reviewers: an App Fair
-   maintainer approves it in the run, and only then is the package signed with the catalog's
-   keys, uploaded to each channel, and attached to the app's own release. Each store is asked
-   what it holds before the upload and what happened after it.
+8. **The release and the submission** (stage C), behind the `store` environment's reviewers: an
+   App Fair maintainer approves both at once in the run, and only then is anything signed with
+   the catalog's keys. The release signs the Android packages and attaches them to the app's own
+   release. Beside it, each store's job signs its package and uploads it, asking the store what
+   it holds before the upload and what happened after it.
 
-When every channel has taken the build, the pull request is merged and the publication is
-recorded in `state/published.json`. A pull request that is still open is a version that has not
-gone out; a channel that failed leaves it open with the failure on it, to re-run once the cause
-is fixed.
+When the release is done, the pull request is merged and the version is recorded in
+`state/published.json`. That takes a few minutes from the approval and does not wait for a store.
+A pull request that is still open is a version that has not gone out. What each store did is
+added to the record when it has answered. A store that refused the build is named in a comment
+on the pull request and keeps the version it had; a maintainer of this repository asks it again
+once the cause is fixed (`scripts/queue.py pending` lists what is behind). The release is not
+affected by it.
 
 A red check is a submission that cannot go out; the annotation names the file and line to
 change.
@@ -429,10 +449,11 @@ An App Fair maintainer approves the submission in the pull request's own run, wh
   beside the maintainer's, and a staged pre-release becomes the latest release. One approval
   covers every store the app publishes to.
 - **The merge** closes the pull request, and **the record** is written to `state/published.json`:
-  what was published, from which tag, by which run.
+  what was published, from which tag, to which channels, by which run.
 
-Nothing publishes on a merge. The pull request is merged because the stores took the build, so an
-open pull request is a version that has not gone out and a closed one is a version that has.
+Nothing publishes on a merge. The pull request is merged because a store took the build, so an
+open pull request is a version that has not gone out and a closed one is a version that has, to
+the channels its record names.
 
 The stores take it from there: Apple's review, Google's rollout. A rejection goes to the app's
 maintainer, who fixes it in their repository, tags again, and opens a new pull request here.

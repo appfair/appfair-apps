@@ -1,6 +1,11 @@
-# Stage C, as one workflow both callers use: sign each validated package, submit it to its
-# channel, and attach it to the app's own release. All of that in one job per channel, so the
-# reviewer who releases the submission is asked once and not once per store.
+# The stores, as one workflow both callers use: sign each validated package and submit it to its
+# store, one job per store. The reviewer who releases the submission is asked once for all of
+# them, together with release.yml's job, which waits beside these.
+#
+# Nothing waits for these jobs. release.yml puts the version out on the App Fair's own channels,
+# and the callers merge and record it when that is done. What each store did is added to the
+# record afterwards, and a store that refused the build is asked again on its own, with the
+# publish workflow's `channel` input.
 #
 # The pull request calls it behind the `store` environment, whose reviewers decide when a
 # submission goes out; publish.yml calls it for a re-run of one app. Nothing here runs the app's
@@ -10,10 +15,6 @@ name: submit
 on:
   workflow_call:
     inputs:
-      matrix:
-        description: The per-app rows `queue.py plan` wrote, as JSON.
-        type: string
-        required: true
       publish-matrix:
         description: The per-channel rows, one submission each.
         type: string
@@ -84,10 +85,12 @@ jobs:
           asc-key-id: ${{ secrets.DAY_ASC_KEY_ID }}
           asc-issuer: ${{ secrets.DAY_ASC_ISSUER }}
           asc-key-b64: ${{ secrets.DAY_ASC_KEY_B64 }}
-      # Attaching happens here rather than in a job of its own: a later job in this environment
-      # would wait for a second approval, for work the reviewer has already released. Each leg
-      # attaches the packages it just signed, so the release ends up with all of them.
+      # The Android packages are on the release already: release.yml attached them without
+      # asking a store, and attaching them again here would replace the .apk the App Index
+      # points at. An .ipa is of use to Apple alone, so it is attached here, once the App Store
+      # has it. In this job rather than a later one, which would wait for a second approval.
       - name: Attach this target's packages to ${{ matrix.tag }}
+        if: ${{ matrix.target != 'android-material' }}
         env:
           # The App Fair app signs for itself and mints a token for the app's repository
           # alone, for an hour.
@@ -97,32 +100,3 @@ jobs:
           python3 scripts/release_upload.py stage --dir packages --out release-assets
           python3 scripts/release_upload.py upload \
             --repo "${{ matrix.repo }}" --tag "${{ matrix.tag }}" --dir release-assets
-
-  # What was signed, kept where a human can reach it: an app that installed nothing still has its
-  # packages here to attach by hand. No keys, so no approval.
-  keep:
-    name: keep ${{ matrix.token }}
-    needs: [publish]
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(inputs.matrix) }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Collect what was signed
-        uses: actions/download-artifact@v8
-        with:
-          pattern: published-${{ matrix.token }}-*
-          path: packages
-          merge-multiple: true
-      - name: Gather them under their published names
-        run: python3 scripts/release_upload.py stage --dir packages --out release-assets
-      - name: Keep them as an artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-assets-${{ matrix.token }}-${{ matrix.tag }}
-          path: release-assets
-          if-no-files-found: ignore

@@ -1,17 +1,24 @@
-# A submission, from its checks to the stores. The stages are separate jobs because the boundary
-# between them is a security boundary:
+# A submission, from its checks to its release and the stores. The stages are separate jobs
+# because the boundary between them is a security boundary:
 #
 #   plan, lint, verify   this repository and the app's manifest; no app code, no secrets
-#   access               whether the catalog can attach to the app's release; no app code
 #   build                runs the app's build; app code, no secrets
 #   validate             reads what the build produced; no app code, no secrets
-#   submit               signs, submits and attaches; secrets, no app code (submit.yml)
-#   merge                merges this pull request, once the stores have taken it
+#   release              signs the Android packages and attaches them to the app's release;
+#                        secrets, no app code (release.yml)
+#   merge                merges this pull request and records the version, once it is released
+#   submit               signs and submits to each store; secrets, no app code (submit.yml)
+#   stores               adds to the record what each store did
 #
-# Everything up to `validate` runs on every push to the pull request. `submit` waits for a
-# reviewer of the `store` environment, so a maintainer decides when a version goes out, and the
-# pull request stays open until it has. Merging is the record of a publication rather than the
-# thing that causes one.
+# Everything up to `validate` runs on every push to the pull request. `release` and `submit` wait
+# together for a reviewer of the `store` environment, so a maintainer decides when a version goes
+# out, and is asked once.
+#
+# The release is the publication. Once it is done the pull request merges and the version is on
+# record, which is what the catalog at appfair.net lists and what the F-Droid repository derived
+# from it serves. The stores are asked beside it and nothing waits for them: one that refuses a
+# version, or reviews it for a week, changes only its own line of the record, and is asked again
+# on its own from the publish workflow.
 name: pull request
 
 on:
@@ -29,7 +36,8 @@ permissions:
 # One run per pull request: a push replaces the run before it, so a review reads one set of
 # results. It also cancels a submission in flight, which is why the approval belongs at the end
 # of a review rather than the start; a submission cancelled between two stores is finished
-# through the publish workflow's `channel` input.
+# through the publish workflow's `channel` input. Merging starts no run, so the stores' jobs
+# carry on after the release has merged the pull request.
 concurrency:
   group: pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -48,6 +56,7 @@ jobs:
       build-matrix: ${{ steps.plan.outputs.build-matrix }}
       publish-matrix: ${{ steps.plan.outputs.publish-matrix }}
       count: ${{ steps.plan.outputs.count }}
+      publishes: ${{ steps.plan.outputs.publishes }}
       allow-mismatch: ${{ steps.label.outputs.allow }}
     steps:
       - uses: actions/checkout@v7
@@ -381,55 +390,79 @@ jobs:
           allow-mismatch: ${{ needs.plan.outputs.allow-mismatch }}
           github-token: ${{ github.token }}
 
-  # Stage C, the submission itself, in submit.yml so this and publish.yml run the same one. The
-  # `store` environment its publish job declares is where a maintainer approves: until someone
-  # with that environment's review does, this job waits and the pull request stays open.
-  submit:
+  # Stage C, in two workflows that this and publish.yml both call. Their jobs declare the `store`
+  # environment, which is where a maintainer approves: until someone with that environment's
+  # review does, both wait and the pull request stays open. They wait at once, so it is one
+  # approval.
+  #
+  # The release: the Android packages, signed and attached to the app's own release.
+  release:
     needs: [plan, lint, verify, validate]
     if: needs.plan.outputs.count != '0'
-    uses: ./.github/workflows/submit.yml
+    uses: ./.github/workflows/release.yml
     secrets: inherit
     with:
       matrix: ${{ needs.plan.outputs.matrix }}
+
+  # The stores, each on its own. A submission that names none has no job here.
+  submit:
+    needs: [plan, lint, verify, validate]
+    if: needs.plan.outputs.count != '0' && needs.plan.outputs.publishes != '0'
+    uses: ./.github/workflows/submit.yml
+    secrets: inherit
+    with:
       publish-matrix: ${{ needs.plan.outputs.publish-matrix }}
 
-  # The stores have the build, and its packages are on the app's release: the submission is done,
-  # and merging is how the catalog records it. A failed channel leaves the pull request open with
-  # its failure on it, to re-run once the cause is fixed.
+  # The version is released, so it is out: merging is how the catalog takes the submission in,
+  # and the record is what the catalog at appfair.net is built from. This does not wait for
+  # `submit`. Holding the merge for the stores kept a version out of the catalog for as long as
+  # one of them refused it, and a version no store is asked about would never have been listed.
+  # When the release failed, nothing is merged here.
   merge:
     name: merge
-    needs: [plan, submit]
-    if: ${{ !cancelled() && needs.submit.result == 'success' && needs.plan.outputs.count != '0' }}
+    needs: [plan, release]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.count != '0'
+      && (needs.release.result == 'success' || needs.release.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-    concurrency:
-      group: record-state
-      cancel-in-progress: false
+      # To read which of this run's release jobs succeeded.
+      actions: read
     steps:
       - uses: actions/checkout@v7
-      - name: Merge this pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh pr merge "${{ github.event.pull_request.number }}" --squash --delete-branch \
-            --subject "${{ github.event.pull_request.title }}" \
-            --body "Published from ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-      # On `main`, which now carries the submissions this run published.
-      - name: Record the publication
-        env:
-          MATRIX: ${{ needs.plan.outputs.matrix }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          git fetch origin main
-          git checkout -B main origin/main
-          python3 scripts/queue.py record --matrix "$MATRIX" --run-url "$RUN_URL"
-          git config user.name "appfair-bot"
-          git config user.email "bot@appfair.org"
-          git add state/published.json
-          git diff --cached --quiet && { echo "nothing changed"; exit 0; }
-          git commit -m "Record what run ${{ github.run_id }} published"
-          git push origin HEAD:main
+      - uses: ./.github/actions/record
+        with:
+          part: release
+          matrix: ${{ needs.plan.outputs.matrix }}
+          pr: ${{ github.event.pull_request.number }}
+          pr-title: ${{ github.event.pull_request.title }}
+          token: ${{ github.token }}
+
+  # What each store did, added to the record once they have all answered. A store that refused
+  # the build is named on the pull request, with the command that asks it alone once the cause
+  # is fixed. After `merge`, so the two do not write the record at once. It also merges, for the
+  # run whose release failed while a store took the build: that version is out as well.
+  stores:
+    name: stores
+    needs: [plan, submit, merge]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.publishes != '0'
+      && (needs.submit.result == 'success' || needs.submit.result == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      # To read which of this run's jobs succeeded.
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/record
+        with:
+          part: all
+          matrix: ${{ needs.plan.outputs.matrix }}
+          publish-matrix: ${{ needs.plan.outputs.publish-matrix }}
+          pr: ${{ github.event.pull_request.number }}
+          pr-title: ${{ github.event.pull_request.title }}
+          token: ${{ github.token }}

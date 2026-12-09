@@ -1,0 +1,145 @@
+# What a run published, written down: read from the run's own jobs which apps it released and
+# which stores took their builds, merge the pull request that carries the submission, and record
+# the result in state/published.json on `main`.
+#
+# It runs twice in a run. With `part: release` it follows the release job and reads the release
+# alone, so the version is merged and recorded while the stores are still being asked. With
+# `part: all` it follows the stores and adds what each of them did. Neither run holds a key or
+# runs the app's code.
+name: Record what a run published
+description: >-
+  Merge the submission's pull request and record in state/published.json what the run's jobs
+  show: the apps it released, and the stores that took their builds.
+
+inputs:
+  part:
+    description: >-
+      `release` reads the release jobs alone, after them and before the stores have answered.
+      `all` reads the release and the stores, once the stores are done.
+    required: true
+  matrix:
+    description: The per-app rows `queue.py plan` wrote, as JSON.
+    required: true
+  publish-matrix:
+    description: The per-channel rows, one store submission each. Empty with `part` release.
+    required: false
+    default: ""
+  pr:
+    description: >-
+      The pull request that carries the submission, to merge and to comment on. Empty when the
+      submission is already on `main`, as in the publish workflow.
+    required: false
+    default: ""
+  pr-title:
+    description: The pull request's title, which becomes the subject of the merge commit.
+    required: false
+    default: ""
+  token:
+    description: A token that can read the run's jobs, write to `main` and to the pull request.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Read what the run did
+      id: outcome
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PART: ${{ inputs.part }}
+        MATRIX: ${{ inputs.matrix }}
+        PUBLISH_MATRIX: ${{ inputs.publish-matrix }}
+      run: |
+        set -euo pipefail
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --paginate \
+          --jq '.jobs[] | {name, conclusion}' > "$RUNNER_TEMP/jobs.ndjson"
+        python3 scripts/queue.py outcome --jobs "$RUNNER_TEMP/jobs.ndjson" --part "$PART" \
+          --matrix "$MATRIX" --publish-matrix "$PUBLISH_MATRIX" --summary "$RUNNER_TEMP/outcome.md"
+
+    # Merging is how the catalog takes the submission in, and the record below reads it from
+    # `main`. Nothing is merged when the run put the version out nowhere.
+    - name: Merge the pull request
+      if: inputs.pr != '' && steps.outcome.outputs.count != '0'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+        PR_TITLE: ${{ inputs.pr-title }}
+      run: |
+        set -euo pipefail
+        # Already merged by the release's own record, or when a job here was run again.
+        if [ "$(gh pr view "$PR" --json state --jq .state)" = MERGED ]; then
+          echo "already merged"
+          exit 0
+        fi
+        gh pr merge "$PR" --squash --delete-branch --subject "$PR_TITLE" \
+          --body "Published from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+    # On `main`, which carries the submission by now. Another run can record at the same moment,
+    # so a push that loses to one starts again from what `main` has become.
+    - name: Record it on main
+      if: steps.outcome.outputs.count != '0'
+      shell: bash
+      env:
+        MATRIX: ${{ inputs.matrix }}
+        RELEASED: ${{ steps.outcome.outputs.released }}
+        PUBLISHED: ${{ steps.outcome.outputs.published }}
+      run: |
+        set -euo pipefail
+        git config user.name "appfair-bot"
+        git config user.email "bot@appfair.org"
+        for attempt in 1 2 3 4 5; do
+          git fetch origin main
+          git checkout --force -B main origin/main
+          python3 scripts/queue.py record --matrix "$MATRIX" \
+            --released "$RELEASED" --published "$PUBLISHED" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          git add state/published.json
+          if git diff --cached --quiet; then
+            echo "nothing changed"
+            exit 0
+          fi
+          git commit -m "Record what run $GITHUB_RUN_ID published"
+          if git push origin HEAD:main; then
+            exit 0
+          fi
+          echo "main moved while this was being recorded; starting again (attempt $attempt)"
+          sleep $((attempt * 5))
+        done
+        echo "::error::state/published.json could not be pushed to main after five attempts"
+        exit 1
+
+    # A release whose .apk never reached the app's release is listed without an Android package,
+    # and the F-Droid repository leaves it out. Say so where the submission was reviewed.
+    - name: Check what the release carries
+      id: attached
+      if: inputs.part == 'release' && steps.outcome.outputs.count != '0'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        MATRIX: ${{ inputs.matrix }}
+        RELEASED: ${{ steps.outcome.outputs.released }}
+      run: |
+        set -euo pipefail
+        python3 scripts/queue.py attached --matrix "$MATRIX" --released "$RELEASED" \
+          --summary "$RUNNER_TEMP/attached.md"
+
+    - name: Say what the release is missing
+      if: inputs.pr != '' && steps.attached.outputs.missing == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+      run: gh pr comment "$PR" --body-file "$RUNNER_TEMP/attached.md"
+
+    # The store that refused the build, or the release that failed, with the command that
+    # catches it up on its own.
+    - name: Say what is left
+      if: >-
+        inputs.pr != '' && inputs.part == 'all'
+        && steps.outcome.outputs.count != '0' && steps.outcome.outputs.complete != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+      run: gh pr comment "$PR" --body-file "$RUNNER_TEMP/outcome.md"
