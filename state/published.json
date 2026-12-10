@@ -1,7 +1,10 @@
 {
   "apps": {
     "Day-Plan": {
-      "channels": [],
+      "channels": [
+        "apple-app-store",
+        "google-play-store"
+      ],
       "id": "org.appfair.app.Day-Plan",
       "packages": {
         "android-material": {
@@ -15,7 +18,10 @@
       "repo": "https://github.com/Day-Plan/Day-Plan",
       "run": "https://github.com/appfair/appfair-apps/actions/runs/48474379143",
       "tag": "v1.0.5",
-      "tags": {},
+      "tags": {
+        "apple-app-store": "v1.0.5",
+        "google-play-store": "v1.0.5"
+      },
       "title": "Day-Plan"
     },
     "Faire-Games": {
@@ -67,5 +73,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-12-10T12:43:11Z"
+  "updated": "2026-12-10T12:50:08Z"
 }
