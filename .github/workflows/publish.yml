@@ -284,6 +284,8 @@ jobs:
       contents: write
       # To read which of this run's release jobs succeeded.
       actions: read
+      # To tell the catalog's service who is saying that the record changed.
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/record
@@ -305,6 +307,8 @@ jobs:
       contents: write
       # To read which of this run's jobs succeeded.
       actions: read
+      # To tell the catalog's service who is saying that the record changed.
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/record

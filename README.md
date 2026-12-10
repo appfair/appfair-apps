@@ -132,6 +132,35 @@ Here v3.0.5 is released, the catalog lists it and its Android package can be ins
 Play has it, and the App Store still has v3.0.4. An app that no store has taken, or that names
 no store, is on record with `"channels": []`.
 
+The record also says what the release attached, as the release job noted it once the signed
+package was on the app's release (`scripts/queue.py released`): the asset's name, the SHA-256
+and size of the file that was signed, and its version code.
+
+```json
+"packages": {
+  "android-material": {
+    "asset": "games-fair-appfair-android-material-unsigned.apk",
+    "sha256": "8bc8a2ac3fe65bba12659ea295b79a6468208ed0d0791d645285202570729929",
+    "size": 88232541,
+    "versionCode": 110
+  }
+}
+```
+
+The catalog reads the asset the record names instead of searching the release for a package it
+can trust, and still lists it only when it carries the App Fair's signature. `"packages": {}` is
+a version released with nothing attached, which `queue.py pending` lists. A record without
+`packages` is one nothing was noted for: every record written before this was, and a release
+whose job could not tell what its release carries. There the catalog searches the release, as
+it did before.
+
+When the record is on `main`, the same step tells the catalog's service
+(`scripts/queue.py announce`, `POST https://api.appfair.cloud/v1/recorded` under the job's GitHub
+OIDC token), which starts the rebuild of appfair.net, and that rebuild's deployment has the
+F-Droid repository derived again. A version is in all three about three minutes after it is
+recorded. Nothing waits on the message: the service also compares the record with the deployed
+catalog every five minutes, and then the same takes about a quarter of an hour.
+
 The `merge` job runs as soon as the release job has finished, and reads from the run's own jobs
 whether the release succeeded (`scripts/queue.py outcome --part release`). The `stores` job runs
 when every store has answered and adds what each did. A store that failed keeps the version it
@@ -142,7 +171,7 @@ When the release failed and no store took the build, nothing merges and the pull
 open with the failures on it.
 
 ```sh
-python3 scripts/queue.py pending    # every release and every store that is behind
+python3 scripts/queue.py pending    # every release and store that is behind, and every release with nothing to install
 gh workflow run publish.yml -f app=Games-Fair -f channel=apple-app-store   # one store, again
 gh workflow run publish.yml -f app=Games-Fair -f stores=false              # the release alone
 ```
@@ -363,13 +392,14 @@ scripts/queue.py                 add, update, validate, plan, review, verify, in
 scripts/signing_inputs.py        credential normalization for the signing stage
 scripts/release_upload.py        the signed packages, attached to the app's own release
 scripts/package_compare.py       the package comparison stage B runs
-state/published.json             what has been released and which stores have it, written by
-                                 the pull request and publish workflows
+state/published.json             what has been released, the package attached to it and which
+                                 stores have it, written by the pull request and publish workflows
 .github/actions/build-app        stage A
 .github/actions/validate-package stage B
 .github/actions/sign-submit      stage C for a store (daybrite/actions' sign-package +
                                  store-upload, wrapped)
-.github/actions/record           merges the pull request and writes state/published.json
+.github/actions/record           merges the pull request, writes state/published.json and
+                                 tells the catalog
 .github/workflows/               checks, pr and publish (A + B + C + the record), release and
                                  submit (stage C's two halves, called by both), comment (the
                                  reviewer's summary), adp (the iOS marketplace's packages)

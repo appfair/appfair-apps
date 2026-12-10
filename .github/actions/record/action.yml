@@ -75,9 +75,21 @@ runs:
         gh pr merge "$PR" --squash --delete-branch --subject "$PR_TITLE" \
           --body "Published from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
+    # What each release job noted about the package it attached (`queue.py released`). A run
+    # that released nothing has no notes, and the record keeps what it has.
+    - name: Collect what the release jobs noted
+      if: steps.outcome.outputs.count != '0'
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        pattern: release-record-*
+        merge-multiple: true
+        path: ${{ runner.temp }}/release-records
+
     # On `main`, which carries the submission by now. Another run can record at the same moment,
     # so a push that loses to one starts again from what `main` has become.
     - name: Record it on main
+      id: record
       if: steps.outcome.outputs.count != '0'
       shell: bash
       env:
@@ -93,6 +105,7 @@ runs:
           git checkout --force -B main origin/main
           python3 scripts/queue.py record --matrix "$MATRIX" \
             --released "$RELEASED" --published "$PUBLISHED" \
+            --packages "$RUNNER_TEMP/release-records" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           git add state/published.json
           if git diff --cached --quiet; then
@@ -101,6 +114,7 @@ runs:
           fi
           git commit -m "Record what run $GITHUB_RUN_ID published"
           if git push origin HEAD:main; then
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "main moved while this was being recorded; starting again (attempt $attempt)"
@@ -108,6 +122,14 @@ runs:
         done
         echo "::error::state/published.json could not be pushed to main after five attempts"
         exit 1
+
+    # The catalog at appfair.net is built from the record. Its service looks at the record every
+    # five minutes, behind a cache that keeps the file for five more; told now, it starts the
+    # rebuild now. The caller's job needs `id-token: write`, and without it this only warns.
+    - name: Tell the catalog
+      if: steps.record.outputs.pushed == 'true'
+      shell: bash
+      run: python3 scripts/queue.py announce
 
     # A release whose .apk never reached the app's release is listed without an Android package,
     # and the F-Droid repository leaves it out. Say so where the submission was reviewed.

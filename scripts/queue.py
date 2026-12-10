@@ -2086,12 +2086,20 @@ def cmd_record(args: argparse.Namespace) -> int:
     the catalog lists. `tags` names the version each store has taken, and `channels` those
     stores. A store this run did not reach keeps the tag it had, so a store can be a version
     behind, or have nothing at all, without holding the release back.
+
+    `packages` is what the release job attached to the app's release for that tag, by target,
+    as that job noted it (`released`): the asset's name, the SHA-256 and size of the file that
+    was signed, and its version code. The catalog reads that asset instead of searching the
+    release for one it can trust. An empty `packages` says the version was released with
+    nothing attached. A record without the key is one nothing was noted for, which is every
+    record from before this was written down, and there the catalog searches as it did.
     """
     if args.matrix:
         rows = json.loads(args.matrix).get("include", [])
         if not rows:
             Problem("record", "--matrix holds no rows to record").emit()
             return 1
+        noted = released_notes(getattr(args, "packages", ""))
         # With --released or --published, only what the run's own jobs showed: the apps it
         # released, and the stores that took each build.
         took = json.loads(args.published) if getattr(args, "published", "") else None
@@ -2112,6 +2120,7 @@ def cmd_record(args: argparse.Namespace) -> int:
                 matrix="",
                 published="",
                 released="",
+                packages=noted.get((token, row.get("tag", ""))),
             )
             if cmd_record(one):
                 return 1
@@ -2148,6 +2157,14 @@ def cmd_record(args: argparse.Namespace) -> int:
         "published": before["published"] if same else now,
         "run": args.run_url or before.get("run", ""),
     }
+    # What this run's release job attached. A run that released nothing, as when one store is
+    # asked again, leaves what is on record for the same version; for another version, what was
+    # attached to the old one says nothing.
+    packages = getattr(args, "packages", None)
+    if not isinstance(packages, dict):
+        packages = before.get("packages") if before.get("tag") == tag else None
+    if isinstance(packages, dict):
+        record["packages"] = packages
     stores = ", ".join(sorted(tags)) or "no store"
     # Written only when something changed, so recording a run twice leaves one commit and the
     # catalog is not rebuilt for nothing.
@@ -2187,20 +2204,42 @@ def pending_channels(apps: list[App], state: dict, policy: Policy) -> list[tuple
     return out
 
 
+# The target whose package the App Fair's own channels install: the App Index offers its .apk
+# and the F-Droid repository serves it.
+INSTALLABLE = "android-material"
+
+
+def pending_packages(apps: list[App], state: dict, policy: Policy) -> list[tuple[str, str]]:
+    """Every app released for Android with nothing attached to its release, by what its record
+    says: the token and the tag. A record that notes no packages at all says nothing either way."""
+    out = []
+    for app in apps:
+        record = (state.get("apps") or {}).get(app.token) or {}
+        packages = record.get("packages")
+        if isinstance(packages, dict) and INSTALLABLE in app_targets(app, policy) and INSTALLABLE not in packages:
+            out.append((app.token, str(record.get("tag", ""))))
+    return out
+
+
 def cmd_pending(_args: argparse.Namespace) -> int:
-    """List what is behind its submission: a version that is not released, and each store that
-    has not taken the version, with the command that catches it up. A version is recorded when
-    it is released and no store holds that back, so this is where a store that refused it is
-    found."""
+    """List what is behind its submission: a version that is not released, each store that has
+    not taken the version, and a released version with no package on its release, with the
+    command that catches it up. A version is recorded when it is released and no store holds
+    that back, so this is where a store that refused it is found."""
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     apps = catalog()
+    policy = Policy.load()
     unreleased = pending_releases(apps, state)
-    behind = pending_channels(apps, state, Policy.load())
-    if not unreleased and not behind:
+    behind = pending_channels(apps, state, policy)
+    bare = pending_packages(apps, state, policy)
+    if not unreleased and not behind and not bare:
         print("every submission is released, and every store has the version its submission names")
         return 0
     for token, has, want in unreleased:
         print(f"{token}: the record has {has or 'nothing'}, and apps/{token}.yaml names {want}")
+        print(f"    gh workflow run publish.yml -f app={token} -f stores=false")
+    for token, tag in bare:
+        print(f"{token}: {tag} is released with no Android package on its release, so there is nothing to install")
         print(f"    gh workflow run publish.yml -f app={token} -f stores=false")
     for token, channel, has, want in behind:
         print(f"{token}: {channel} has {has or 'nothing'}, and apps/{token}.yaml names {want}")
@@ -2208,18 +2247,109 @@ def cmd_pending(_args: argparse.Namespace) -> int:
     return 0
 
 
-def publisher_packages(owner_repo: str, tag: str, uploader: str) -> list[str] | None:
-    """The .apk files on an app's release that the App Fair attached, or None when the release
-    could not be read."""
+def publisher_assets(owner_repo: str, tag: str, uploader: str) -> list[dict] | None:
+    """The .apk assets on an app's release that the App Fair attached, as GitHub describes
+    them, or None when the release could not be read."""
     status, body = github_api(f"https://api.github.com/repos/{owner_repo}/releases/tags/{tag}")
     if status != 200 or not isinstance(body, dict):
         return None
     return sorted(
-        str(asset.get("name"))
-        for asset in body.get("assets") or []
-        if str(asset.get("name", "")).lower().endswith(".apk")
-        and str((asset.get("uploader") or {}).get("login", "")).lower() == uploader.lower()
+        (
+            asset
+            for asset in body.get("assets") or []
+            if str(asset.get("name", "")).lower().endswith(".apk")
+            and str((asset.get("uploader") or {}).get("login", "")).lower() == uploader.lower()
+        ),
+        key=lambda asset: str(asset.get("name")),
     )
+
+
+def publisher_packages(owner_repo: str, tag: str, uploader: str) -> list[str] | None:
+    """The names of those assets."""
+    assets = publisher_assets(owner_repo, tag, uploader)
+    return None if assets is None else [str(asset.get("name")) for asset in assets]
+
+
+def publisher_login() -> str:
+    """The account the App Fair's assets are uploaded by."""
+    conf = load_yaml(ROOT / "policy.yaml").get("release-upload") or {}
+    return f"{conf.get('app') or 'app-fair-publisher'}[bot]"
+
+
+def cmd_released(args: argparse.Namespace) -> int:
+    """Note the package a release job attached, for the record.
+
+    The release job runs this when it has attached what it signed. The .apk in `--dir` is the
+    file that was signed, so its SHA-256 and size are taken from it, and its version code from
+    its manifest. It is noted only when the app's release carries that same file under the App
+    Fair's own account. A release the App Fair has attached no .apk to, as when the app has not
+    let it write there, is noted as released with nothing attached. `record --packages` writes
+    the note into the record.
+
+    It never fails, since the version is released whatever is known about its package. Where it
+    cannot tell (the release cannot be read, or carries another file of the App Fair's than the
+    one signed here) nothing is noted, and the catalog searches the release as it does for a
+    record without a note.
+    """
+    import time
+
+    def note(packages: dict | None) -> int:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({"token": args.app, "tag": args.tag, "packages": packages}, indent=2, sort_keys=True) + "\n")
+        return 0
+
+    directory = Path(args.dir)
+    staged = sorted(p for p in directory.iterdir() if p.suffix.lower() == ".apk") if directory.is_dir() else []
+    if len(staged) != 1:
+        # The catalog offers one package for a version, and which of several it is, is its to say.
+        print(f"::warning::{args.app} {args.tag}: {directory} holds {len(staged)} .apk files, so nothing is noted"
+              " about its package and the catalog will search the release for it")
+        return note(None)
+    apk = staged[0]
+    assets = None
+    for attempt in range(3):
+        assets = publisher_assets(args.repo, args.tag, publisher_login())
+        if assets is not None:
+            break
+        time.sleep(0 if getattr(args, "no_wait", False) else 5 * (attempt + 1))
+    if assets is None:
+        print(f"::warning::{args.app} {args.tag}: the release on {args.repo} could not be read, so nothing is"
+              " noted about its package and the catalog will search the release for it")
+        return note(None)
+    sha256, size = file_digest(apk), apk.stat().st_size
+    if not assets:
+        print(f"{args.app} {args.tag}: the App Fair has attached no .apk to {args.repo}'s release, so the"
+              " version is noted as released with nothing to install")
+        return note({})
+    there = next((asset for asset in assets if asset.get("name") == apk.name), None)
+    if there is None or there.get("size") != size or there.get("digest") not in (None, f"sha256:{sha256}"):
+        print(f"::warning::{args.app} {args.tag}: {args.repo}'s release carries "
+              + ", ".join(str(asset.get("name")) for asset in assets)
+              + f" from the App Fair and not the {apk.name} this run signed, so nothing is noted about its"
+              " package and the catalog will search the release for it")
+        return note(None)
+    package: dict = {"asset": apk.name, "sha256": sha256, "size": size}
+    build = str(android_facts(apk).get("build", ""))
+    if build.isdigit():
+        package["versionCode"] = int(build)
+    print(f"{args.app} {args.tag}: {apk.name} ({size} bytes, sha256 {sha256}"
+          + (f", version code {build}" if build.isdigit() else "") + ") is on the release")
+    return note({INSTALLABLE: package})
+
+
+def released_notes(directory: str) -> dict[tuple[str, str], dict]:
+    """What the release jobs of a run noted, by app and tag, from the directory their notes
+    were collected into. A job that could not read its release noted nothing."""
+    notes: dict[tuple[str, str], dict] = {}
+    for path in sorted(Path(directory).glob("*.json")) if directory and Path(directory).is_dir() else []:
+        try:
+            note = json.loads(path.read_text())
+        except ValueError:
+            continue
+        if isinstance(note, dict) and isinstance(note.get("packages"), dict):
+            notes[(str(note.get("token", "")), str(note.get("tag", "")))] = note["packages"]
+    return notes
 
 
 def cmd_attached(args: argparse.Namespace) -> int:
@@ -2232,16 +2362,23 @@ def cmd_attached(args: argparse.Namespace) -> int:
     """
     rows = json.loads(args.matrix).get("include", [])
     released = json.loads(args.released) if args.released else None
-    conf = load_yaml(ROOT / "policy.yaml").get("release-upload") or {}
-    slug = str(conf.get("app") or "app-fair-publisher")
+    login = publisher_login()
+    slug = login.removesuffix("[bot]")
+    recorded = (json.loads(STATE.read_text()) if STATE.exists() else {}).get("apps") or {}
     notes: list[str] = []
     for row in rows:
         token, repo, tag = row.get("token", ""), row.get("repo", ""), row.get("tag", "")
         if released is not None and token not in released:
             continue
-        if "android-material" not in str(row.get("targets", "")).split(","):
+        if INSTALLABLE not in str(row.get("targets", "")).split(","):
             continue
-        found = publisher_packages(repo, tag, f"{slug}[bot]")
+        # The record says what the release job attached, when it noted anything. Otherwise the
+        # release is asked.
+        record = recorded.get(token) or {}
+        if record.get("tag") == tag and isinstance(record.get("packages"), dict):
+            found = [str(record["packages"][INSTALLABLE].get("asset"))] if INSTALLABLE in record["packages"] else []
+        else:
+            found = publisher_packages(repo, tag, login)
         if found is None:
             print(f"{token}: the release for {tag} could not be read, so nothing is said about it")
         elif found:
@@ -2276,6 +2413,76 @@ def cmd_attached(args: argparse.Namespace) -> int:
         with open(step_summary, "a") as fh:
             fh.write(text)
     print(text, end="")
+    return 0
+
+
+# The service that asks the catalog at appfair.net to rebuild, and the audience it expects in the
+# job's OIDC token (appfair.cloud's Worker, `POST /v1/recorded`).
+CATALOG_SERVICE = "https://api.appfair.cloud"
+
+
+def job_token(audience: str) -> str | None:
+    """This job's GitHub OIDC token for `audience`, or None when it has none to give: the job
+    needs `permissions: id-token: write`."""
+    import urllib.request
+
+    url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+    bearer = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not url or not bearer:
+        return None
+    request = urllib.request.Request(f"{url}&audience={audience}")
+    request.add_header("Authorization", f"Bearer {bearer}")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+            return json.loads(response.read()).get("value")
+    except (OSError, ValueError):
+        return None
+
+
+def post_json(url: str, body: dict, token: str, timeout: int = 30) -> tuple[int, str]:
+    """POST `body` with a bearer token: the status and the start of the answer, or 0 and why
+    the request could not be made."""
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST")
+    request.add_header("Authorization", f"Bearer {token}")
+    request.add_header("Content-Type", "application/json")
+    request.add_header("User-Agent", "appfair-apps")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            return response.status, response.read(300).decode(errors="replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(300).decode(errors="replace")
+    except OSError as e:
+        return 0, str(e)
+
+
+def cmd_announce(_args: argparse.Namespace) -> int:
+    """Tell the catalog that the record changed, so it is rebuilt now.
+
+    The record action runs this once its commit is on `main`. The catalog's service is told the
+    record's `updated` time under this job's OIDC token, and asks appfair.net to rebuild. It
+    never fails: the service also looks at the record every five minutes, so a message that did
+    not arrive costs a quarter of an hour and nothing else.
+    """
+    def later(why: str) -> int:
+        print(f"::warning::The catalog was not told about this record ({why}). It looks for itself"
+              " every five minutes, so the catalog follows within about a quarter of an hour.")
+        return 0
+
+    try:
+        updated = str(json.loads(STATE.read_text())["updated"])
+    except (OSError, ValueError, KeyError):
+        return later(f"{relative(STATE)} has no `updated` time")
+    service = os.environ.get("CATALOG_SERVICE", CATALOG_SERVICE)
+    token = job_token(CATALOG_SERVICE)
+    if not token:
+        return later("the job has no OIDC token: it needs `permissions: id-token: write`")
+    status, answer = post_json(f"{service}/v1/recorded", {"updated": updated}, token)
+    if status != 202:
+        return later(f"{service} answered {status or 'nothing'}: {answer.strip()[:200]}")
+    print(f"told {service} that the record of {updated} is on main; the catalog is being rebuilt")
     return 0
 
 
@@ -3738,7 +3945,20 @@ def main(argv: list[str] | None = None) -> int:
         "either, an app that was neither released nor taken by a store is left out",
     )
     p.add_argument("--run-url")
+    p.add_argument(
+        "--packages",
+        default="",
+        help="with --matrix: the directory holding what each release job noted with `released`",
+    )
     p.set_defaults(func=cmd_record)
+
+    p = sub.add_parser("released", help="note the package a release job attached, for the record")
+    p.add_argument("--app", required=True, help="the app's token")
+    p.add_argument("--repo", required=True, help="the app's repository, as owner/name")
+    p.add_argument("--tag", required=True, help="the released tag")
+    p.add_argument("--dir", default="release-assets", help="the directory holding the signed packages")
+    p.add_argument("--out", required=True, help="where to write the note")
+    p.set_defaults(func=cmd_released)
 
     p = sub.add_parser("outcome", help="what a run released and which stores took it, from its jobs")
     p.add_argument("--jobs", required=True, help="the run's jobs as the Actions API lists them")
@@ -3755,6 +3975,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("pending", help="the releases and the stores that are behind a submission")
     p.set_defaults(func=cmd_pending)
+
+    p = sub.add_parser("announce", help="tell the catalog that the record changed")
+    p.set_defaults(func=cmd_announce)
 
     p = sub.add_parser("attached", help="which released apps have no installable package attached")
     p.add_argument("--matrix", required=True, help="the plan's per-app matrix as JSON")

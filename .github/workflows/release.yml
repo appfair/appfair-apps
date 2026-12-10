@@ -142,3 +142,23 @@ jobs:
           set -euo pipefail
           python3 scripts/release_upload.py upload \
             --repo "${{ matrix.repo }}" --tag "${{ matrix.tag }}" --dir release-assets
+      # For the record: the .apk as it now is on the app's release, with the digest of the file
+      # that was signed here. The catalog then reads the asset the record names, instead of
+      # searching the release for one it can trust, and a version that went out with nothing
+      # attached is on record as that. Whatever this finds, the version is released.
+      - name: Note what was attached
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/queue.py released --app "${{ matrix.token }}" \
+            --repo "${{ matrix.repo }}" --tag "${{ matrix.tag }}" --dir release-assets \
+            --out "release-record/${{ matrix.token }}.json"
+      - name: Keep the note for the record
+        if: ${{ contains(matrix.targets, 'android-material') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-record-${{ matrix.token }}
+          path: release-record
+          if-no-files-found: error

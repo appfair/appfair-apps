@@ -168,7 +168,8 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(sorted(merge["needs"]), ["plan", "release"])
         self.assertIn("needs.release.result == 'success' || needs.release.result == 'failure'", merge["if"])
         self.assertIn("!cancelled()", merge["if"])
-        self.assertEqual(merge["permissions"], {"contents": "write", "pull-requests": "write", "actions": "read"})
+        self.assertEqual(merge["permissions"], {
+            "contents": "write", "pull-requests": "write", "actions": "read", "id-token": "write"})
         record = next(s for s in merge["steps"] if s.get("uses") == "./.github/actions/record")
         self.assertEqual(record["with"]["part"], "release")
         self.assertEqual(record["with"]["pr"], "${{ github.event.pull_request.number }}")
@@ -223,6 +224,62 @@ class FlowTests(unittest.TestCase):
         missing = by_name["Say what the release is missing"]
         self.assertIn("steps.attached.outputs.missing == 'true'", missing["if"])
 
+    def test_what_was_attached_is_noted_and_reaches_the_record(self):
+        """The release job notes the package it attached, once it has attached it, and the
+        record step collects every job's note before it writes."""
+        steps = WORKFLOWS["release"]["jobs"]["release"]["steps"]
+        names = [step.get("name") for step in steps]
+        attach = next(i for i, name in enumerate(names) if str(name).startswith("Attach them"))
+        note, keep = names.index("Note what was attached"), names.index("Keep the note for the record")
+        self.assertLess(attach, note)
+        self.assertLess(note, keep)
+        self.assertIn('queue.py released --app "${{ matrix.token }}"', steps[note]["run"])
+        self.assertIn('--dir release-assets', steps[note]["run"])
+        self.assertIn('--out "release-record/${{ matrix.token }}.json"', steps[note]["run"])
+        # The note needs no key: it reads a public release.
+        self.assertEqual(list(steps[note]["env"]), ["GH_TOKEN"])
+        self.assertEqual(steps[keep]["with"]["name"], "release-record-${{ matrix.token }}")
+        self.assertEqual(steps[keep]["with"]["path"], "release-record")
+        record = ACTIONS["record"]["runs"]["steps"]
+        by_name = {step.get("name"): step for step in record}
+        collect = by_name["Collect what the release jobs noted"]
+        self.assertEqual(collect["with"]["pattern"], "release-record-*")
+        self.assertIs(collect["with"]["merge-multiple"], True)
+        self.assertEqual(collect["with"]["path"], "${{ runner.temp }}/release-records")
+        # A run that released nothing has no note to collect, and still records.
+        self.assertIs(collect["continue-on-error"], True)
+        self.assertLess(list(by_name).index("Collect what the release jobs noted"), list(by_name).index("Record it on main"))
+        self.assertIn('--packages "$RUNNER_TEMP/release-records"', by_name["Record it on main"]["run"])
+
+    def test_the_catalog_is_told_once_the_record_is_on_main(self):
+        """The catalog is rebuilt from the record, so it is told when a record was pushed and
+        not otherwise. Each job that records can say who it is."""
+        steps = ACTIONS["record"]["runs"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        names = list(by_name)
+        record, tell = by_name["Record it on main"], by_name["Tell the catalog"]
+        self.assertEqual(record["id"], "record")
+        self.assertEqual(names.index("Tell the catalog"), names.index("Record it on main") + 1)
+        self.assertEqual(tell["if"], "steps.record.outputs.pushed == 'true'")
+        self.assertIn("queue.py announce", tell["run"])
+        # Said only after a push that succeeded: nothing else in the step writes it.
+        lines = [line.strip() for line in record["run"].splitlines()]
+        said = lines.index('echo "pushed=true" >> "$GITHUB_OUTPUT"')
+        self.assertEqual(lines[said - 1], "if git push origin HEAD:main; then")
+        self.assertEqual(record["run"].count("pushed=true"), 1)
+        callers = [
+            (name, job, body)
+            for name, workflow in WORKFLOWS.items()
+            for job, body in (workflow.get("jobs") or {}).items()
+            if any(step.get("uses") == "./.github/actions/record" for step in body.get("steps") or [])
+        ]
+        self.assertEqual(sorted((name, job) for name, job, _ in callers),
+                         [("pr", "merge"), ("pr", "stores"), ("publish", "record"), ("publish", "stores")])
+        for name, job, body in callers:
+            self.assertEqual(body["permissions"].get("id-token"), "write", f"{name}.yml {job}")
+            # The key that signs and attaches stays where it was: these jobs hold no secret.
+            self.assertNotIn("environment", body, f"{name}.yml {job}")
+
     def test_publishing_again_releases_unless_one_store_was_asked_for(self):
         jobs = WORKFLOWS["publish"]["jobs"]
         self.assertIn("needs.plan.outputs.releases != '0'", jobs["release"]["if"])
@@ -233,7 +290,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(sorted(stores["needs"]), ["plan", "record", "submit"])
         self.assertIn("needs.submit.result == 'success' || needs.submit.result == 'failure'", stores["if"])
         for job, part in ((record, "release"), (stores, "all")):
-            self.assertEqual(job["permissions"], {"contents": "write", "actions": "read"})
+            self.assertEqual(job["permissions"], {"contents": "write", "actions": "read", "id-token": "write"})
             step = next(s for s in job["steps"] if s.get("uses") == "./.github/actions/record")
             self.assertEqual(step["with"]["part"], part)
             # The submission is on `main` already, so there is no pull request to merge.
@@ -398,7 +455,7 @@ class RecordTests(unittest.TestCase):
     def record(self, **kwargs):
         """The command's exit code; what it prints belongs to the command, not to this log."""
         fields = {"app": "", "matrix": "", "tag": "", "channels": "", "published": "",
-                  "released": "", "run_url": "https://example/run"}
+                  "released": "", "packages": "", "run_url": "https://example/run"}
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             return catalog.cmd_record(catalog.argparse.Namespace(**{**fields, **kwargs}))
@@ -529,6 +586,166 @@ class RecordTests(unittest.TestCase):
         written = json.loads(self.state.read_text())["apps"][token]
         # A channel the submission no longer names leaves the record.
         self.assertEqual(written["tags"], {"apple-app-store": "v1.0.0", "google-play-store": "v1.1.0"})
+
+
+class RecordedPackageTests(unittest.TestCase):
+    """What the release job attached goes on record with the version, and stays with it."""
+
+    # The same temporary record as RecordTests, without running its cases a second time.
+    setUp, record, both_stores = RecordTests.setUp, RecordTests.record, RecordTests.both_stores
+
+    PACKAGE = {"asset": "an-app-appfair-android-material-unsigned.apk", "sha256": "ab" * 32,
+               "size": 1234, "versionCode": 7}
+
+    def notes(self, *notes):
+        directory = Path(self.temp.name) / "release-records"
+        directory.mkdir(exist_ok=True)
+        for path in directory.iterdir():
+            path.unlink()
+        for index, note in enumerate(notes):
+            (directory / f"{index}.json").write_text(note if isinstance(note, str) else json.dumps(note))
+        return str(directory)
+
+    def run_once(self, token, tag, packages, released=True, channels=None):
+        matrix = json.dumps({"include": [{"token": token, "tag": tag, "channels": "apple-app-store,google-play-store"}]})
+        code = self.record(matrix=matrix, packages=packages,
+                           released=json.dumps([token] if released else []),
+                           published=json.dumps({token: channels or []}))
+        self.assertEqual(code, 0)
+        return json.loads(self.state.read_text())["apps"][token]
+
+    def test_the_note_of_the_release_job_is_recorded(self):
+        token = self.both_stores()
+        noted = self.notes({"token": token, "tag": "v9.9.9", "packages": {"android-material": self.PACKAGE}},
+                           {"token": "Another-App", "tag": "v9.9.9", "packages": {}})
+        self.assertEqual(self.run_once(token, "v9.9.9", noted)["packages"], {"android-material": self.PACKAGE})
+
+    def test_a_release_with_nothing_attached_is_recorded_as_that(self):
+        token = self.both_stores()
+        noted = self.notes({"token": token, "tag": "v9.9.9", "packages": {}})
+        self.assertEqual(self.run_once(token, "v9.9.9", noted)["packages"], {})
+
+    def test_a_run_that_released_nothing_keeps_what_is_on_record(self):
+        """A store asked again, and the stores' answers after the release, come with no note
+        or with the same one."""
+        token = self.both_stores()
+        noted = self.notes({"token": token, "tag": "v9.9.9", "packages": {"android-material": self.PACKAGE}})
+        first = self.run_once(token, "v9.9.9", noted)
+        for packages in ("", self.notes(), str(Path(self.temp.name) / "absent"), noted):
+            again = self.run_once(token, "v9.9.9", packages, released=False, channels=["google-play-store"])
+            self.assertEqual(again["packages"], {"android-material": self.PACKAGE})
+            self.assertEqual(again["published"], first["published"])
+        self.assertEqual(again["channels"], ["google-play-store"])
+
+    def test_a_note_for_another_version_or_one_that_says_nothing_is_not_recorded(self):
+        token = self.both_stores()
+        noted = self.notes({"token": token, "tag": "v9.9.9", "packages": {"android-material": self.PACKAGE}})
+        self.run_once(token, "v9.9.9", noted)
+        # The next version's release job could not read the release, so it noted nothing: what
+        # was attached to the version before says nothing about this one.
+        unknown = self.notes({"token": token, "tag": "v10.0.0", "packages": None}, "not json",
+                             {"token": token, "tag": "v9.9.9", "packages": {"android-material": self.PACKAGE}})
+        self.assertNotIn("packages", self.run_once(token, "v10.0.0", unknown))
+
+    def test_a_package_attached_again_changes_the_record_and_not_its_date(self):
+        token = self.both_stores()
+        first = self.run_once(token, "v9.9.9", self.notes(
+            {"token": token, "tag": "v9.9.9", "packages": {"android-material": self.PACKAGE}}))
+        signed_again = {**self.PACKAGE, "sha256": "cd" * 32, "size": 1240}
+        second = self.run_once(token, "v9.9.9", self.notes(
+            {"token": token, "tag": "v9.9.9", "packages": {"android-material": signed_again}}))
+        self.assertEqual(second["packages"], {"android-material": signed_again})
+        self.assertEqual(second["published"], first["published"])
+
+    def test_a_version_released_with_nothing_to_install_is_pending(self):
+        policy = catalog.Policy.load()
+        apps = [app for app in catalog.catalog() if "android-material" in catalog.app_targets(app, policy)]
+        if not apps:
+            self.skipTest("no submission is built for Android")
+        token = apps[0].token
+        state = {"apps": {token: {"tag": "v9.9.9"}}}
+        self.assertEqual(catalog.pending_packages(apps, state, policy), [])
+        state["apps"][token]["packages"] = {"android-material": self.PACKAGE}
+        self.assertEqual(catalog.pending_packages(apps, state, policy), [])
+        state["apps"][token]["packages"] = {}
+        self.assertEqual(catalog.pending_packages(apps, state, policy), [(token, "v9.9.9")])
+
+
+class ReleasedTests(unittest.TestCase):
+    """`released` notes the package a release job attached, from the file it signed."""
+
+    NAME = "an-app-appfair-android-material-unsigned.apk"
+    BYTES = b"a signed package"
+
+    def released(self, assets, files=None, facts=None):
+        import hashlib
+        from unittest.mock import patch
+        self.sha256 = hashlib.sha256(self.BYTES).hexdigest()
+        with tempfile.TemporaryDirectory() as temp:
+            staged = Path(temp) / "release-assets"
+            staged.mkdir()
+            for name, data in (files if files is not None else {self.NAME: self.BYTES, "an-app.aab": b"a bundle"}).items():
+                (staged / name).write_bytes(data)
+            out = Path(temp) / "release-record" / "An-App.json"
+            was = os.environ.pop("GITHUB_ACTIONS", None)
+            printed = io.StringIO()
+            try:
+                with patch.object(catalog, "publisher_assets", side_effect=assets) as asked, \
+                        patch.object(catalog, "android_facts", return_value=facts if facts is not None else {"build": "7"}), \
+                        contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+                    code = catalog.cmd_released(catalog.argparse.Namespace(
+                        app="An-App", repo="An-App/An-App", tag="v1.2.3", dir=str(staged), out=str(out), no_wait=True))
+            finally:
+                if was is not None:
+                    os.environ["GITHUB_ACTIONS"] = was
+            self.assertEqual(code, 0)
+            note = json.loads(out.read_text())
+            self.assertEqual((note["token"], note["tag"]), ("An-App", "v1.2.3"))
+            return note["packages"], printed.getvalue(), asked
+
+    def asset(self, **over):
+        import hashlib
+        return {"name": self.NAME, "size": len(self.BYTES),
+                "digest": "sha256:" + hashlib.sha256(self.BYTES).hexdigest(), **over}
+
+    def test_the_package_on_the_release_is_noted_from_the_file_that_was_signed(self):
+        packages, said, asked = self.released([[self.asset()]])
+        self.assertEqual(packages, {"android-material": {
+            "asset": self.NAME, "sha256": self.sha256, "size": len(self.BYTES), "versionCode": 7}})
+        asked.assert_called_once_with("An-App/An-App", "v1.2.3", "app-fair-publisher[bot]")
+        self.assertNotIn("::warning::", said)
+
+    def test_a_package_whose_manifest_cannot_be_read_is_noted_without_its_version_code(self):
+        packages, _, _ = self.released([[self.asset()]], facts={"source": None, "note": "aapt2 was unavailable"})
+        self.assertEqual(packages, {"android-material": {"asset": self.NAME, "sha256": self.sha256, "size": len(self.BYTES)}})
+        # GitHub states no digest for some assets, and the size still has to agree.
+        self.assertIn("android-material", self.released([[self.asset(digest=None)]])[0])
+
+    def test_a_release_the_app_fair_attached_nothing_to_is_noted_as_that(self):
+        packages, said, _ = self.released([[]])
+        self.assertEqual(packages, {})
+        self.assertIn("released with nothing to install", said)
+        self.assertNotIn("::warning::", said)
+
+    def test_where_it_cannot_tell_it_notes_nothing(self):
+        cases = [
+            ([None, None, None], None),                                   # the release cannot be read
+            ([[self.asset(size=99)]], None),                              # another file under the name
+            ([[self.asset(digest="sha256:" + "0" * 64)]], None),
+            ([[self.asset(name="renamed-android-material.apk")]], None),  # the App Fair's, under another name
+            ([[self.asset()]], {"one.apk": b"1", "two.apk": b"2"}),       # more than one package was signed
+            ([[self.asset()]], {"an-app.aab": b"a bundle"}),
+        ]
+        for assets, files in cases:
+            packages, said, _ = self.released(assets, files=files)
+            self.assertIsNone(packages)
+            self.assertIn("::warning::", said)
+            self.assertIn("the catalog will search the release", said)
+
+    def test_a_release_that_can_be_read_on_a_later_try_is_noted(self):
+        packages, _, asked = self.released([None, [self.asset()]])
+        self.assertIn("android-material", packages)
+        self.assertEqual(asked.call_count, 2)
 
 
 class OutcomeTests(unittest.TestCase):
@@ -774,15 +991,18 @@ class AttachedTests(unittest.TestCase):
         {"token": "Sea-Chart", "repo": "Sea-Chart/Sea-Chart", "tag": "v2.0.0", "targets": "ios-uikit"},
     ]})
 
-    def attached(self, found, released=""):
+    def attached(self, found, released="", record=None):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as temp:
             outputs, summary = Path(temp) / "outputs", Path(temp) / "attached.md"
+            state = Path(temp) / "published.json"
+            state.write_text(json.dumps({"apps": {"Day-Plan": record} if record else {}}))
             was = {key: os.environ.pop(key, None) for key in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_ACTIONS")}
             os.environ["GITHUB_OUTPUT"] = str(outputs)
             try:
                 out = io.StringIO()
                 with patch.object(catalog, "publisher_packages", side_effect=found) as asked, \
+                        patch.object(catalog, "STATE", state), \
                         contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     code = catalog.cmd_attached(catalog.argparse.Namespace(
                         matrix=self.MATRIX, released=released, summary=str(summary)))
@@ -812,6 +1032,97 @@ class AttachedTests(unittest.TestCase):
         _, outputs, _, asked = self.attached([], released="[]")
         self.assertEqual(outputs, "missing=false\n")
         asked.assert_not_called()
+
+    def test_the_record_answers_when_it_notes_the_packages_of_this_version(self):
+        package = {"asset": "day-plan-appfair-android-material-unsigned.apk", "sha256": "ab" * 32, "size": 1}
+        _, outputs, _, asked = self.attached([], record={"tag": "v1.0.2", "packages": {"android-material": package}})
+        self.assertEqual(outputs, "missing=false\n")
+        asked.assert_not_called()
+        _, outputs, summary, asked = self.attached([], record={"tag": "v1.0.2", "packages": {}})
+        self.assertEqual(outputs, "missing=true\n")
+        self.assertIn("`Day-Plan` v1.0.2 has no installable Android package", summary)
+        asked.assert_not_called()
+        # A record for the version before, or one that notes nothing, leaves the release to be asked.
+        for record in ({"tag": "v1.0.1", "packages": {}}, {"tag": "v1.0.2"}):
+            _, outputs, _, asked = self.attached([["day-plan-appfair-android-material-unsigned.apk"]], record=record)
+            self.assertEqual(outputs, "missing=false\n")
+            asked.assert_called_once()
+
+
+class AnnounceTests(unittest.TestCase):
+    """`announce` tells the catalog's service that the record changed, and never fails."""
+
+    def announce(self, token="job-token", answer=(202, '{"asked":"appfair/appfair.net"}'), state='{"updated": "2026-12-09T18:01:10Z", "apps": {}}'):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "published.json"
+            if state is not None:
+                file.write_text(state)
+            was = {key: os.environ.pop(key, None) for key in ("GITHUB_ACTIONS", "CATALOG_SERVICE")}
+            try:
+                out = io.StringIO()
+                with patch.object(catalog, "STATE", file), \
+                        patch.object(catalog, "job_token", return_value=token) as asked, \
+                        patch.object(catalog, "post_json", return_value=answer) as sent, \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = catalog.cmd_announce(catalog.argparse.Namespace())
+            finally:
+                os.environ.update({key: value for key, value in was.items() if value is not None})
+            return code, out.getvalue(), asked, sent
+
+    def test_it_sends_the_time_of_the_record_under_the_jobs_own_token(self):
+        code, said, asked, sent = self.announce()
+        self.assertEqual(code, 0)
+        asked.assert_called_once_with("https://api.appfair.cloud")
+        sent.assert_called_once_with(
+            "https://api.appfair.cloud/v1/recorded", {"updated": "2026-12-09T18:01:10Z"}, "job-token")
+        self.assertIn("the catalog is being rebuilt", said)
+        self.assertNotIn("::warning::", said)
+
+    def test_a_job_without_a_token_warns_and_sends_nothing(self):
+        code, said, _, sent = self.announce(token=None)
+        self.assertEqual(code, 0)
+        sent.assert_not_called()
+        self.assertIn("::warning::", said)
+        self.assertIn("id-token: write", said)
+
+    def test_a_service_that_refuses_or_cannot_be_reached_is_a_warning(self):
+        for answer in ((400, '{"error":"token is from someone/else"}'), (0, "timed out"), (200, "{}")):
+            code, said, _, _ = self.announce(answer=answer)
+            self.assertEqual(code, 0)
+            self.assertIn("::warning::", said)
+            self.assertIn("within about a quarter of an hour", said)
+        self.assertIn("token is from someone/else", self.announce(answer=(400, '{"error":"token is from someone/else"}'))[1])
+
+    def test_a_record_that_cannot_be_read_is_a_warning(self):
+        for state in (None, "not json", '{"apps": {}}'):
+            code, said, asked, sent = self.announce(state=state)
+            self.assertEqual(code, 0)
+            self.assertIn("::warning::", said)
+            asked.assert_not_called()
+            sent.assert_not_called()
+
+    def test_the_token_is_asked_for_as_the_runner_offers_it(self):
+        from unittest.mock import patch
+        was = {key: os.environ.pop(key, None) for key in ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")}
+        try:
+            self.assertIsNone(catalog.job_token("https://api.appfair.cloud"))
+            os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] = "https://runner.example/token?api-version=2"
+            os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "runner-secret"
+            answer = io.BytesIO(b'{"value": "signed.oidc.token"}')
+            answer.__enter__ = lambda *_: answer
+            answer.__exit__ = lambda *_: False
+            with patch("urllib.request.urlopen", return_value=answer) as opened:
+                self.assertEqual(catalog.job_token("https://api.appfair.cloud"), "signed.oidc.token")
+            request = opened.call_args.args[0]
+            self.assertEqual(request.full_url, "https://runner.example/token?api-version=2&audience=https://api.appfair.cloud")
+            self.assertEqual(request.get_header("Authorization"), "Bearer runner-secret")
+            with patch("urllib.request.urlopen", side_effect=OSError("no route")):
+                self.assertIsNone(catalog.job_token("https://api.appfair.cloud"))
+        finally:
+            for key in ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"):
+                os.environ.pop(key, None)
+            os.environ.update({key: value for key, value in was.items() if value is not None})
 
 
 class ScreenshotPreviewTests(unittest.TestCase):

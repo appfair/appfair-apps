@@ -449,7 +449,7 @@ An App Fair maintainer approves the submission in the pull request's own run, wh
   beside the maintainer's, and a staged pre-release becomes the latest release. One approval
   covers every store the app publishes to.
 - **The merge** closes the pull request, and **the record** is written to `state/published.json`:
-  what was published, from which tag, to which channels, by which run.
+  what was published, from which tag, with which package, to which channels, by which run.
 
 Nothing publishes on a merge. The pull request is merged because a store took the build, so an
 open pull request is a version that has not gone out and a closed one is a version that has, to
