@@ -60,6 +60,17 @@
       "tag": "v3.0.4",
       "title": "Games Fair"
     },
+    "Net-Skip": {
+      "channels": [],
+      "id": "org.appfair.app.Net-Skip",
+      "packages": {},
+      "published": "2026-12-15T19:13:41Z",
+      "repo": "https://github.com/Net-Skip/Net-Skip",
+      "run": "https://github.com/appfair/appfair-apps/actions/runs/49621813278",
+      "tag": "v2.1.3",
+      "tags": {},
+      "title": "Net Skip"
+    },
     "Stanza-Redux": {
       "channels": [
         "apple-app-store",
@@ -73,5 +84,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-12-10T12:50:08Z"
+  "updated": "2026-12-15T19:13:41Z"
 }
