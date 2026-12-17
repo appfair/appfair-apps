@@ -141,6 +141,14 @@ class FetchTests(unittest.TestCase):
 
 
 class NotifyTests(unittest.TestCase):
+    def test_notify_echoes_the_apple_revision_when_present(self):
+        send = Recorder({"https://api.appfair.cloud/v1/published": (200, b'{"available":true}')})
+        with tempfile.TemporaryDirectory() as d:
+            args = Namespace(event=event(Path(d), revisionId="revision-2"), repo="Net-Skip/Net-Skip", tag="2.0.0")
+            self.assertEqual(ap.cmd_notify(args, send, token=lambda: "OIDC"), 0)
+        self.assertEqual(json.loads(send.calls[0][2])["revisionId"], "revision-2")
+
+
     def test_tells_the_marketplace_with_the_oidc_token(self):
         send = Recorder({"https://api.appfair.cloud/v1/published": (200, b'{"available":true}')})
         with tempfile.TemporaryDirectory() as d:

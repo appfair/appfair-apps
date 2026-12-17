@@ -150,17 +150,23 @@ runs:
     - name: Read the manifest paths
       id: paths
       shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
         python3 - <<'PY' >> "$GITHUB_OUTPUT"
+        import os
         import yaml
-        paths = yaml.safe_load(open("policy.yaml"))["app-data-paths"]
+        policy = yaml.safe_load(open("policy.yaml"))
+        paths = policy["app-data-paths"]
+        if os.environ["TARGET"] == "ios-uikit":
+            paths.extend(policy["ios-signing-paths"])
         print("sparse<<EOF")
         print("\n".join(paths))
         print("EOF")
         PY
 
-    - name: Check out the app's listing
+    - name: Check out the app's listing and signing declarations
       uses: actions/checkout@v7
       with:
         repository: ${{ inputs.repo }}
@@ -227,13 +233,26 @@ runs:
         [ -n "$package" ] || { echo "::error::no package for ${{ inputs.target }}"; exit 1; }
         echo "package=$PWD/$package" >> "$GITHUB_OUTPUT"
 
+    # Always give the signer a plist, even for an app requesting no capabilities.
+    # Otherwise a detached signature inherits every grant in the profile.
+    - name: Prepare the iOS entitlements
+      if: inputs.target == 'ios-uikit'
+      id: entitlements
+      shell: bash
+      env:
+        FLAVOR: ${{ inputs.flavor }}
+      run: |
+        set -euo pipefail
+        file="$RUNNER_TEMP/requested.entitlements"
+        python3 scripts/ios_entitlements.py prepare app-data "$file" --flavor "$FLAVOR"
+        echo "path=$file" >> "$GITHUB_OUTPUT"
+
     # --- Sign, with the shared action -------------------------------------------------------
     # daybrite/actions' `sign-package` holds the certificate in an ephemeral keychain it
     # destroys when it is done, issues the App Store profile from the App Store Connect key when
     # the catalog stores none, and signs the package with `day sign apply`, which takes the key
-    # material on the command line so the app's [signing] tables are not read and cannot
-    # influence which of this runner's variables are used. The same action signs in the shared
-    # dayapp.yml workflow, so the two pipelines sign one way.
+    # material on the command line so the app cannot choose the runner's signing secrets.
+    # The shared dayapp.yml workflow uses the same signing action.
     - name: List the .apk beside the .aab
       id: apks
       if: inputs.target == 'android-material'
@@ -253,6 +272,7 @@ runs:
         target: ${{ inputs.target }}
         package: ${{ steps.pick.outputs.package }}
         also-sign: ${{ steps.apks.outputs.list }}
+        ios-entitlements: ${{ steps.entitlements.outputs.path }}
         keystore-b64: ${{ inputs.keystore-b64 }}
         key-alias: ${{ env.APPFAIR_KEY_ALIAS }}
         keystore-password: ${{ env.DAY_SIGN_STORE_PASS }}
@@ -268,6 +288,14 @@ runs:
         asc-key-id: ${{ env.APPFAIR_ASC_KEY_ID }}
         asc-issuer: ${{ env.APPFAIR_ASC_ISSUER }}
         asc-key-path: ${{ env.APPFAIR_ASC_KEY_PATH }}
+
+    - name: Verify the signed iOS entitlements
+      if: inputs.target == 'ios-uikit'
+      shell: bash
+      env:
+        IPA: ${{ steps.sign.outputs.package }}
+        REQUESTED: ${{ steps.entitlements.outputs.path }}
+      run: python3 scripts/ios_entitlements.py verify "$IPA" "$REQUESTED" --app-id "$APP_ID"
 
     # --- Stage the listing and upload, with the shared action --------------------------------
     # daybrite/actions' `store-upload` runs `day store stage` from the app's storefront and

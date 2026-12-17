@@ -287,17 +287,17 @@ def cmd_stage(args: argparse.Namespace) -> int:
     return 0
 
 
-def promote(repo: str, tag: str, token: str, body: dict, dry_run: bool) -> None:
+def promote(repo: str, tag: str, token: str, body: dict, dry_run: bool) -> int:
     """Mark a pre-release as the latest release, now that its packages are all on it.
 
     `releases/latest/download/<name>` answers only for the latest release, so an app that tags a
     pre-release and waits for the catalog would have a dead link until this runs.
     """
     if not body.get("prerelease"):
-        return
+        return 0
     if dry_run:
         emit("notice", f"would mark {tag} as the latest release")
-        return
+        return 0
     status, _ = api(
         "PATCH",
         f"{API}/repos/{repo}/releases/{body.get('id')}",
@@ -307,8 +307,25 @@ def promote(repo: str, tag: str, token: str, body: dict, dry_run: bool) -> None:
     )
     if status == 200:
         emit("notice", f"ok   {tag} is now the latest release")
-    else:
-        emit("warning", f"{tag} could not be marked as the latest release ({status})")
+        return 0
+    emit("error", f"{tag} could not be marked as the latest release ({status})")
+    return 1
+
+
+def cmd_publish(args: argparse.Namespace) -> int:
+    """The maintainer already uploaded the assets and no registry build needs attaching."""
+    cred, severity, why = resolve(args)
+    allowed, message = writable(args.repo, cred, why)
+    if not allowed or cred is None:
+        emit(severity, message)
+        return int(severity == "error")
+    status, body = release(args.repo, args.tag, cred.token)
+    if status != 200 or body.get("draft") or not body.get("assets"):
+        emit("error", f"{args.tag} has no published assets")
+        return 1
+    if not policy().get("promote-prerelease", True):
+        return 0
+    return promote(args.repo, args.tag, cred.token, body, args.dry_run)
 
 
 def cmd_upload(args: argparse.Namespace) -> int:
@@ -386,13 +403,10 @@ def cmd_upload(args: argparse.Namespace) -> int:
             "flavor's name is appended.",
         )
 
-    # Whatever came of the attachment, this version is the one the catalog published, so a
-    # release still marked pre-release becomes the current one. Tying this to a successful
-    # attachment would leave a staged release pre-release for good.
-    # Not for the iOS marketplace's packages, which arrive whenever Apple notarizes a version: the
-    # store lanes decide when a release is the current one.
-    if policy().get("promote-prerelease", True) and not getattr(args, "no_promote", False):
-        promote(args.repo, args.tag, cred.token, body, args.dry_run)
+    # Only the release job owns publication. Late store uploads can belong to an older tag.
+    if attached and not refused and policy().get("promote-prerelease", True) and not args.no_promote:
+        if promote(args.repo, args.tag, cred.token, body, args.dry_run):
+            return 1
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -423,6 +437,11 @@ def main(argv: list[str] | None = None) -> int:
     stage.add_argument("--dir", default="packages", help="the directory the build left them in")
     stage.add_argument("--out", default="release-assets", help="where to gather them")
     stage.set_defaults(func=cmd_stage)
+
+    publish = sub.add_parser("publish", parents=[remote], help="publish an already assembled release")
+    publish.add_argument("--tag", required=True)
+    publish.add_argument("--dry-run", action="store_true")
+    publish.set_defaults(func=cmd_publish)
 
     upload = sub.add_parser("upload", parents=[remote], help="attach the signed packages")
     upload.add_argument("--tag", required=True, help="the released tag they belong to")

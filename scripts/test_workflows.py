@@ -142,6 +142,8 @@ class FlowTests(unittest.TestCase):
         self.assertLess(names.index("Sign the packages"), names.index("Check the .apk was signed"))
         attach = steps[names.index("Attach them to ${{ matrix.tag }}")]
         self.assertIn("release_upload.py upload", attach["run"])
+        self.assertNotIn("--no-promote", attach["run"])
+        self.assertIn("release_upload.py publish", steps[names.index("Publish the existing release assets")]["run"])
         self.assertIn("APPFAIR_APP_PRIVATE_KEY", attach["env"])
 
     def test_the_signed_packages_are_kept_before_they_are_attached(self):
@@ -159,6 +161,7 @@ class FlowTests(unittest.TestCase):
         steps = WORKFLOWS["submit"]["jobs"]["publish"]["steps"]
         attach = next(s for s in steps if "release_upload.py upload" in s.get("run", ""))
         self.assertEqual(attach["if"], "${{ matrix.target != 'android-material' }}")
+        self.assertIn("--no-promote", attach["run"])
         self.assertEqual(list(WORKFLOWS["submit"]["jobs"]), ["publish"])
 
     def test_the_merge_follows_the_release_and_not_the_stores(self):
@@ -335,6 +338,41 @@ class FlowTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
         self.assertEqual(matched.stdout.splitlines(), listings)
+
+    def test_ios_signing_uses_the_pinned_declarations_and_checks_before_upload(self):
+        steps = ACTIONS["sign-submit"]["runs"]["steps"]
+        paths = next(s for s in steps if s.get("id") == "paths")
+        checkout = next(s["with"] for s in steps if "actions/checkout@" in s.get("uses", ""))
+        self.assertEqual(checkout["ref"], "${{ inputs.ref }}")
+        self.assertEqual(checkout["sparse-checkout"], "${{ steps.paths.outputs.sparse }}")
+        prepare = next(s for s in steps if s.get("id") == "entitlements")
+        sign = next(s for s in steps if s.get("id") == "sign")
+        check = next(s for s in steps if "ios_entitlements.py verify" in s.get("run", ""))
+        upload = next(s for s in steps if "actions/store-upload@" in s.get("uses", ""))
+        self.assertEqual(prepare["if"], "inputs.target == 'ios-uikit'")
+        self.assertEqual(check["if"], prepare["if"])
+        self.assertEqual(sign["with"]["ios-entitlements"], "${{ steps.entitlements.outputs.path }}")
+        self.assertEqual(check["env"]["REQUESTED"], sign["with"]["ios-entitlements"])
+        self.assertEqual(check["env"]["IPA"], upload["with"]["package"])
+        indices = [steps.index(s) for s in (prepare, sign, check, upload)]
+        self.assertEqual(indices, sorted(indices))
+
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(["git", "init", "-q"], cwd=directory, check=True)
+            file = Path(directory) / "paths"
+            for target in ("ios-uikit", "android-material"):
+                file.write_text("")
+                subprocess.run(["bash", "-c", paths["run"]], cwd=ROOT, check=True,
+                               env={**os.environ, "TARGET": target, "GITHUB_OUTPUT": str(file)})
+                file.write_text("\n".join(file.read_text().splitlines()[1:-1]) + "\n")
+                signing = ["platform/ios/DayApp.xcconfig", "platform/ios/Runner/Browser.entitlements"]
+                other = ["platform/ios/Runner/main.swift", "build.rs", "src/main.rs"]
+                matched = subprocess.run(
+                    ["git", "sparse-checkout", "check-rules", "--no-cone", "--rules-file", str(file)],
+                    cwd=directory, input="\n".join(signing + other) + "\n",
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(matched.stdout.splitlines(), signing if target == "ios-uikit" else [])
 
     def test_the_listing_is_cut_out_once_and_reused(self):
         """Verify fetches the release's screenshots.tar.xz and keeps the listing as an artifact;

@@ -218,14 +218,15 @@ def cmd_notify(args: argparse.Namespace, send=http, token=oidc_token) -> int:
     adp = payload(args.event)
     status, body = post(
         "/v1/published",
-        {"appleItemId": adp["appleItemId"], "appleVersionId": adp["appleVersionId"], "repo": args.repo, "tag": args.tag},
+        {"appleItemId": adp["appleItemId"], "appleVersionId": adp["appleVersionId"], "repo": args.repo, "tag": args.tag,
+         **({"revisionId": adp["revisionId"]} if adp.get("revisionId") else {})},
         token(),
         send,
     )
     if status != 200:
         emit("error", f"the marketplace did not accept the release ({status}): {body[:300].decode(errors='replace')}")
         return 1
-    emit("notice", f"the marketplace now installs {adp['bundleId']} {adp['shortVersion']} from {args.repo} {args.tag}")
+    emit("notice", f"attached files for {adp['bundleId']} {adp['shortVersion']} from {args.repo} {args.tag}")
     return 0
 
 

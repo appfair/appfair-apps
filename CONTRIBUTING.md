@@ -192,16 +192,13 @@ on every run, whether or not the upload followed.
 The upload replaces only assets that account uploaded. An asset published by anyone else keeps
 its place, and the run says so and carries on.
 
-### Pre-releases become the latest release
+### GitHub release timing
 
-Once every package is on the release, a release still marked **pre-release** is promoted to the
-latest one. That keeps
-
-    https://github.com/<token>/<token>/releases/latest/download/<app>-appfair-android-material.apk
-
-answering across a new version: tag the release as a pre-release, and it becomes `latest` when
-the App Fair's packages are on it rather than the moment it is published. A release that is
-already public is left as it is. `promote-prerelease: false` in `policy.yaml` turns this off.
+Use `release-mode: publish` in the app’s Day workflow to publish as soon as the tag build uploads
+its assets. The registry also supports staged pre-releases. Its release job promotes those after
+attaching the signed Android packages, or after checking the existing release assets when there
+is no Android target. Store uploads and marketplace callbacks never change which release is
+latest. Set `promote-prerelease: false` in `policy.yaml` to disable registry promotion.
 
 ## The file
 
@@ -308,6 +305,19 @@ a completed or in-progress release.
 `profile-secret` names a repository secret holding an App Store provisioning profile, for an app
 that needs a particular one. Otherwise the run requests a profile from Apple for the app it is
 publishing, against the certificate that will sign it.
+
+For iOS the queue reads the requested entitlements from the pinned commit. A
+`[signing.ios]` `entitlements` path in the selected Day flavor takes precedence over
+the base `Day.toml`. Otherwise the queue reads `CODE_SIGN_ENTITLEMENTS` for a Release
+device build from `platform/ios/DayApp.xcconfig`. Keep the plist in the repository
+as a regular `.entitlements` file or a `.plist` under `platform/ios/`. Use a literal
+project-relative path in the manifest for projects with custom Xcode variables.
+
+The queue passes an explicit empty dictionary for apps with no declared capabilities.
+Before uploading, it checks the main executable's signature against the requested keys
+and values, allowing the identity and distribution fields that Day adds. A missing
+capability, an extra one such as Game Center, or a broadened keychain group stops the
+submission. Check both the app's declaration and the profile if that happens.
 
 Adding a channel means an entry in `policy.yaml`, a property in `schema/app.schema.json`, and an
 arm in `.github/actions/sign-submit` (which signs and uploads through daybrite/actions'

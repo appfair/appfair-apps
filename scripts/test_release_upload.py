@@ -387,9 +387,21 @@ class ReleaseUploadTests(unittest.TestCase):
         self.assertIn("`artifact` in Day-<flavor>.toml", output)
         self.assertEqual([u for m, u in fake.calls if m == "POST" and "/releases/" in u], [])
 
-    def test_a_pre_release_is_promoted_even_when_nothing_could_be_attached(self):
-        """The catalog published this version; tying the promotion to the attachment would leave
-        a staged release pre-release for good, with releases/latest stuck behind it."""
+    def test_publish_existing_assets_without_waiting_for_a_store(self):
+        fake = self.github(release={"id": 7, "assets": [{"name": "app.ipa"}], "prerelease": True})
+        code, output = self.run_cli("publish", "--repo", "Games-Fair/Games-Fair", "--tag", "v2.1.1")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(fake.patched, {"prerelease": False, "make_latest": "true"})
+
+    def test_late_store_attachment_does_not_change_latest(self):
+        fake = self.github(release={"id": 7, "assets": [], "prerelease": True})
+        self.packages("app.ipa")
+        code, output = self.run_cli("upload", "--repo", "Games-Fair/Games-Fair", "--tag", "v2.1.1",
+                                    "--dir", str(self.dir), "--no-promote")
+        self.assertEqual(code, 0, output)
+        self.assertIsNone(fake.patched)
+
+    def test_a_pre_release_waits_for_its_assets(self):
         name = "games-fair-android-material.aab"
         theirs = {"id": 7, "prerelease": True,
                   "assets": [{"id": 11, "name": name, "uploader": {"login": "the-maintainer"}}]}
@@ -399,7 +411,7 @@ class ReleaseUploadTests(unittest.TestCase):
             "upload", "--repo", "Games-Fair/Games-Fair", "--tag", "v2.1.1", "--dir", str(self.dir)
         )
         self.assertEqual(code, 0, output)
-        self.assertEqual(fake.patched, {"prerelease": False, "make_latest": "true"})
+        self.assertIsNone(fake.patched)
 
     def test_a_run_that_cannot_write_says_the_release_stays_a_pre_release(self):
         self.with_app(installed=False)

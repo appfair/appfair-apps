@@ -38,11 +38,13 @@ jobs:
       matrix: ${{ fromJSON(inputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
-      - name: Say there is nothing to sign
+      # The tag build has uploaded the maintainer's assets. With no Android packages
+      # to attach, finish the GitHub release here, independently of the store jobs.
+      - name: Publish the existing release assets
         if: ${{ !contains(matrix.targets, 'android-material') }}
-        run: >-
-          echo "${{ matrix.token }} has no Android build, so there is no package to attach here.
-          Approving this job is what releases ${{ matrix.tag }}."
+        env:
+          APPFAIR_APP_PRIVATE_KEY: ${{ secrets.APPFAIR_APP_PRIVATE_KEY }}
+        run: python3 scripts/release_upload.py publish --repo "${{ matrix.repo }}" --tag "${{ matrix.tag }}"
       - name: Collect the Android build
         if: ${{ contains(matrix.targets, 'android-material') }}
         uses: actions/download-artifact@v8

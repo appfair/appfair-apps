@@ -113,6 +113,7 @@ review:
     - "*AndroidManifest.xml"
     - "*Info.plist"
     - "*.entitlements"
+    - "*.xcconfig"
     - "*.pbxproj"
     - "*Package.swift"
     - "*.sh"
@@ -246,3 +247,10 @@ app-data-paths:
   - resource-*/locales
   # The site's host: the review links a capture to the site's copy of it when one is served.
   - website/site.toml
+
+# Only the iOS signing job needs these files from the same pinned revision. The
+# signer reads the release settings and plist as data, without opening a project.
+ios-signing-paths:
+  - /platform/ios/**/*.xcconfig
+  - "*.entitlements"
+  - /platform/ios/**/*.plist

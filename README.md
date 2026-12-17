@@ -390,6 +390,7 @@ scripts/queue.py                 add, update, validate, plan, review, verify, in
                                  audit, authorize, wiring, outcome, record, attached, pending,
                                  resolve, selftest
 scripts/signing_inputs.py        credential normalization for the signing stage
+scripts/ios_entitlements.py      iOS entitlement selection and verification before upload
 scripts/release_upload.py        the signed packages, attached to the app's own release
 scripts/package_compare.py       the package comparison stage B runs
 state/published.json             what has been released, the package attached to it and which
