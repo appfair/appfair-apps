@@ -67,8 +67,8 @@
       "run": "https://github.com/appfair/appfair-apps/actions/runs/50234110249",
       "tag": "v3.1.1",
       "tags": {
-        "apple-app-store": "v3.0.4",
-        "google-play-store": "v3.0.4"
+        "apple-app-store": "v3.1.1",
+        "google-play-store": "v3.1.1"
       },
       "title": "Games Fair"
     },
@@ -100,5 +100,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-12-18T05:58:24Z"
+  "updated": "2026-12-18T06:36:34Z"
 }
