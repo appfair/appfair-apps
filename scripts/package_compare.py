@@ -76,6 +76,24 @@ def normalize_plist(data, app):
     return canonical(info)
 
 
+def normalize_info_strings(data):
+    """Canonicalize key order in Xcode's compiled InfoPlist.strings tables."""
+    if not data.startswith(b"bplist00"):
+        return data
+    try:
+        table = plistlib.loads(data, fmt=plistlib.FMT_BINARY)
+    except plistlib.InvalidFileException:
+        return data
+    if not isinstance(table, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in table.items()
+    ):
+        return data
+    # Prove the serialization accounts for every byte before discarding its key order.
+    if plistlib.dumps(table, fmt=plistlib.FMT_BINARY, sort_keys=False) != data:
+        return data
+    return plistlib.dumps(table, fmt=plistlib.FMT_BINARY, sort_keys=True)
+
+
 def normalize_android_manifest(text, app):
     # aapt2 decodes both binary and protobuf XML. Check identity before normalizing it.
     fields = [(r'\bpackage="([^\"]+)"', "id"),
@@ -179,6 +197,11 @@ def payload(path, metadata=None, target=None, aapt2=None, origins=None):
                 if name == roots[0] + "Info.plist":
                     data = normalize_plist(data, app)
                     normalized.append(name)
+                elif re.fullmatch(r"Payload/App\.app/[^/]+\.lproj/InfoPlist\.strings", key):
+                    ordered = normalize_info_strings(data)
+                    if ordered != data:
+                        normalized.append(name)
+                    data = ordered
                 elif name == roots[0] + "Assets.car":
                     data = normalize_assets(data)
                     normalized.append(name)

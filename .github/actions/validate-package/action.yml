@@ -49,9 +49,11 @@ runs:
       run: |
         set -euo pipefail
         if ! python3 -c "import yaml" 2>/dev/null; then
-          # --break-system-packages for a Homebrew python that marks itself externally managed.
-          pip3 install --quiet --disable-pip-version-check pyyaml \
-            || pip3 install --quiet --disable-pip-version-check --break-system-packages pyyaml
+          venv=$(mktemp -d "$RUNNER_TEMP/validate-python.XXXXXX")
+          python3 -m venv "$venv"
+          export PATH="$venv/bin:$PATH"
+          python3 -m pip install --quiet --disable-pip-version-check PyYAML
+          echo "$venv/bin" >> "$GITHUB_PATH"
         fi
         python3 -c "import sys, yaml; print('PyYAML', yaml.__version__, 'on python', sys.version.split()[0])"
 

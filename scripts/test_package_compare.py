@@ -125,6 +125,30 @@ class ComparisonTests(unittest.TestCase):
                                                  "DTXcodeBuild": "27B100"}), flavor, "ios-uikit")
         self.assertNotEqual(a["Payload/App.app/Info.plist"], c["Payload/App.app/Info.plist"])
 
+    def test_localized_info_strings_ignore_only_dictionary_order(self):
+        path = "Payload/Game.app/fr.lproj/InfoPlist.strings"
+        meta = metadata()
+        table = {"NSFaceIDUsageDescription": "Permission A", "Inbox": "Label B"}
+
+        def compare_file(name, data):
+            package = self.ipa(name, meta, {path: data})
+            return payload(package, meta, "ios-uikit")[0]
+
+        def encode(entries, fmt=plistlib.FMT_BINARY):
+            return plistlib.dumps(entries, fmt=fmt, sort_keys=False)
+
+        original = compare_file("release.ipa", encode(table))
+        reordered = dict(reversed(table.items()))
+        self.assertEqual(original, compare_file("rebuilt.ipa", encode(reordered)))
+        for changed in ({"Inbox": "Label B"}, {**table, "Inbox": "Label C"},
+                        {**table, "NSFaceIDUsageDescription": "Permission D"},
+                        {**table, "New": "Label E"}):
+            with self.subTest(changed=changed):
+                self.assertNotEqual(original, compare_file("changed.ipa", encode(changed)))
+        # Other .strings formats retain their byte-for-byte comparison.
+        self.assertNotEqual(compare_file("text.ipa", encode(table, plistlib.FMT_XML)),
+                            compare_file("reordered-text.ipa", encode(reordered, plistlib.FMT_XML)))
+
     def test_extra_permissions_are_not_metadata_exemptions(self):
         meta = metadata(True)
         info = plistlib.loads(plist(meta))
