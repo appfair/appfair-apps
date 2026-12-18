@@ -42,10 +42,22 @@
         "google-play-store"
       ],
       "id": "org.appfair.app.Fleet-Reader",
-      "published": "2026-11-25T14:13:29Z",
+      "packages": {
+        "android-material": {
+          "asset": "fleet-reader-appfair-android-material-unsigned.apk",
+          "sha256": "c1608f3010ab35c9139eb016b27a252ca319314af175435f5ad62073125ded9e",
+          "size": 71019030,
+          "versionCode": 21
+        }
+      },
+      "published": "2026-12-18T14:50:11Z",
       "repo": "https://github.com/Fleet-Reader/Fleet-Reader",
-      "run": "https://github.com/appfair/appfair-apps/actions/runs/45626107693",
-      "tag": "v0.3.4",
+      "run": "https://github.com/appfair/appfair-apps/actions/runs/50316234630",
+      "tag": "v0.4.1",
+      "tags": {
+        "apple-app-store": "v0.3.4",
+        "google-play-store": "v0.3.4"
+      },
       "title": "Fleet Reader"
     },
     "Games-Fair": {
@@ -100,5 +112,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-12-18T06:36:34Z"
+  "updated": "2026-12-18T14:50:11Z"
 }
