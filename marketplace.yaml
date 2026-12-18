@@ -15,6 +15,11 @@
 # Store Connect as well.
 
 apps:
+  # The marketplace client itself, distributed from the App Fair website.
+  "6480579814":
+    title: App Fair
+    repository: App-Fair/App-Fair
+    bundle-id: org.appfair.AppFair
   "1640618584":
     title: Net Skip
     repository: Net-Skip/Net-Skip

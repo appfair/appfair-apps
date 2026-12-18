@@ -86,6 +86,13 @@ class Recorder:
 
 
 class PlanTests(unittest.TestCase):
+    def test_marketplace_client_targets_its_own_release(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GITHUB_OUTPUT": f"{d}/out"}):
+            get = Recorder({f"{ap.API}/repos/App-Fair/App-Fair/releases/tags/v1.0.4": (200, b"{}")})
+            path = event(Path(d), appleItemId="6480579814", bundleId="org.appfair.AppFair", shortVersion="1.0.4", bundleVersion="6")
+            self.assertEqual(ap.cmd_plan(Namespace(event=path), get), 0)
+            self.assertIn("repo=App-Fair/App-Fair\ntag=v1.0.4\n", Path(f"{d}/out").read_text())
+
     def test_finds_the_release_by_its_v_tag_then_bare(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GITHUB_OUTPUT": f"{d}/out"}):
             get = Recorder({f"{ap.API}/repos/Net-Skip/Net-Skip/releases/tags/2.0.0": (200, b"{}")})

@@ -123,9 +123,7 @@ runs:
         echo "::error::state/published.json could not be pushed to main after five attempts"
         exit 1
 
-    # The catalog at appfair.net is built from the record. Its service looks at the record every
-    # five minutes, behind a cache that keeps the file for five more; told now, it starts the
-    # rebuild now. The caller's job needs `id-token: write`, and without it this only warns.
+    # Queue the rebuild now. If the caller lacks id-token: write, the hourly check picks it up.
     - name: Tell the catalog
       if: steps.record.outputs.pushed == 'true'
       shell: bash

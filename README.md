@@ -156,10 +156,9 @@ it did before.
 
 When the record is on `main`, the same step tells the catalog's service
 (`scripts/queue.py announce`, `POST https://api.appfair.cloud/v1/recorded` under the job's GitHub
-OIDC token), which starts the rebuild of appfair.net, and that rebuild's deployment has the
-F-Droid repository derived again. A version is in all three about three minutes after it is
-recorded. Nothing waits on the message: the service also compares the record with the deployed
-catalog every five minutes, and then the same takes about a quarter of an hour.
+OIDC token). The Worker queues the rebuild of appfair.net, checks for deployment after
+30 minutes, and queues the F-Droid refresh when Pages reports success. An hourly comparison
+of the record and deployed catalog catches missed announcements.
 
 The `merge` job runs as soon as the release job has finished, and reads from the run's own jobs
 whether the release succeeded (`scripts/queue.py outcome --part release`). The `stores` job runs

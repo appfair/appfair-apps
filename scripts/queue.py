@@ -2462,13 +2462,12 @@ def cmd_announce(_args: argparse.Namespace) -> int:
     """Tell the catalog that the record changed, so it is rebuilt now.
 
     The record action runs this once its commit is on `main`. The catalog's service is told the
-    record's `updated` time under this job's OIDC token, and asks appfair.net to rebuild. It
-    never fails: the service also looks at the record every five minutes, so a message that did
-    not arrive costs a quarter of an hour and nothing else.
+    record's `updated` time under this job's OIDC token and queues the rebuild. The service
+    also compares the record to the deployed App Index hourly, so a failed message only warns.
     """
     def later(why: str) -> int:
-        print(f"::warning::The catalog was not told about this record ({why}). It looks for itself"
-              " every five minutes, so the catalog follows within about a quarter of an hour.")
+        print(f"::warning::The catalog was not told about this record ({why})."
+              " The hourly reconciliation will check the record.")
         return 0
 
     try:
@@ -2482,7 +2481,7 @@ def cmd_announce(_args: argparse.Namespace) -> int:
     status, answer = post_json(f"{service}/v1/recorded", {"updated": updated}, token)
     if status != 202:
         return later(f"{service} answered {status or 'nothing'}: {answer.strip()[:200]}")
-    print(f"told {service} that the record of {updated} is on main; the catalog is being rebuilt")
+    print(f"told {service} that the record of {updated} is on main; the catalog rebuild is queued")
     return 0
 
 

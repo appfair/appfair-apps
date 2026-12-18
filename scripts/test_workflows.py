@@ -1114,7 +1114,7 @@ class AnnounceTests(unittest.TestCase):
         asked.assert_called_once_with("https://api.appfair.cloud")
         sent.assert_called_once_with(
             "https://api.appfair.cloud/v1/recorded", {"updated": "2026-12-09T18:01:10Z"}, "job-token")
-        self.assertIn("the catalog is being rebuilt", said)
+        self.assertIn("the catalog rebuild is queued", said)
         self.assertNotIn("::warning::", said)
 
     def test_a_job_without_a_token_warns_and_sends_nothing(self):
@@ -1129,7 +1129,7 @@ class AnnounceTests(unittest.TestCase):
             code, said, _, _ = self.announce(answer=answer)
             self.assertEqual(code, 0)
             self.assertIn("::warning::", said)
-            self.assertIn("within about a quarter of an hour", said)
+            self.assertIn("hourly reconciliation", said)
         self.assertIn("token is from someone/else", self.announce(answer=(400, '{"error":"token is from someone/else"}'))[1])
 
     def test_a_record_that_cannot_be_read_is_a_warning(self):
