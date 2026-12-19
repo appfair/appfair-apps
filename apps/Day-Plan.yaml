@@ -8,10 +8,10 @@
 
 token: Day-Plan
 title: Day-Plan
-tag: v1.0.5
+tag: v1.0.6
 # The commit that tag points at. Since a tag can be moved afterwards, this is what every stage
 # checks out. `scripts/queue.py update Day-Plan` rewrites both lines.
-commit: bbd48703a6daff2e60f28d39594783c880c335c6
+commit: 0166b34012dea46c678b436af56b61ab93900b9e
 
 # What is built, and the stores each build is submitted to. Every target here is released on the
 # App Fair's own channels as soon as it is approved, whatever a store decides. policy.yaml lists
