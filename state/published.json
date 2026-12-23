@@ -55,8 +55,8 @@
       "run": "https://github.com/appfair/appfair-apps/actions/runs/51252030832",
       "tag": "v0.4.2",
       "tags": {
-        "apple-app-store": "v0.4.1",
-        "google-play-store": "v0.4.1"
+        "apple-app-store": "v0.4.2",
+        "google-play-store": "v0.4.2"
       },
       "title": "Fleet Reader"
     },
@@ -112,5 +112,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-12-23T05:29:05Z"
+  "updated": "2026-12-23T05:32:31Z"
 }
