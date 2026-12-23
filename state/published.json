@@ -118,11 +118,11 @@
       "run": "https://github.com/appfair/appfair-apps/actions/runs/51268938898",
       "tag": "v2.2.16",
       "tags": {
-        "apple-app-store": "v2.2.15",
-        "google-play-store": "v2.2.15"
+        "apple-app-store": "v2.2.16",
+        "google-play-store": "v2.2.16"
       },
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-12-23T07:05:29Z"
+  "updated": "2026-12-23T07:19:10Z"
 }
