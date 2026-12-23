@@ -45,15 +45,15 @@
       "packages": {
         "android-material": {
           "asset": "fleet-reader-appfair-android-material-unsigned.apk",
-          "sha256": "c1608f3010ab35c9139eb016b27a252ca319314af175435f5ad62073125ded9e",
-          "size": 71019030,
-          "versionCode": 21
+          "sha256": "9d42410bef7a638a1e4a5e8c8db4befb660a03cb3f5fad1aee33b9084133a73b",
+          "size": 72328628,
+          "versionCode": 22
         }
       },
-      "published": "2026-12-18T14:50:11Z",
+      "published": "2026-12-23T05:29:05Z",
       "repo": "https://github.com/Fleet-Reader/Fleet-Reader",
-      "run": "https://github.com/appfair/appfair-apps/actions/runs/50316234630",
-      "tag": "v0.4.1",
+      "run": "https://github.com/appfair/appfair-apps/actions/runs/51252030832",
+      "tag": "v0.4.2",
       "tags": {
         "apple-app-store": "v0.4.1",
         "google-play-store": "v0.4.1"
@@ -112,5 +112,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-12-18T14:59:05Z"
+  "updated": "2026-12-23T05:29:05Z"
 }
