@@ -69,15 +69,15 @@
       "packages": {
         "android-material": {
           "asset": "games-fair-appfair-android-material-unsigned.apk",
-          "sha256": "82bbad1084d1b3a81ce7ea86582efa0202ccb669924d55a663f241e1471725ad",
-          "size": 90236602,
-          "versionCode": 114
+          "sha256": "bd8fee1adbc0b29565d0625366619d14ebbe28e19cab38b7c8392983b2301ba3",
+          "size": 91208926,
+          "versionCode": 116
         }
       },
-      "published": "2026-12-18T05:58:24Z",
+      "published": "2026-12-27T00:34:06Z",
       "repo": "https://github.com/Games-Fair/Games-Fair",
-      "run": "https://github.com/appfair/appfair-apps/actions/runs/50234110249",
-      "tag": "v3.1.1",
+      "run": "https://github.com/appfair/appfair-apps/actions/runs/52030665982",
+      "tag": "v3.1.3",
       "tags": {
         "apple-app-store": "v3.1.1",
         "google-play-store": "v3.1.1"
@@ -124,5 +124,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2026-12-23T07:19:10Z"
+  "updated": "2026-12-27T00:34:06Z"
 }
