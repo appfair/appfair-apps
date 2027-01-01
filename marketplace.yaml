@@ -9,21 +9,35 @@
 # An app gets here by choosing App Fair as a marketplace in App Store Connect (Users and Access →
 # Integrations → Marketplace, with the token App Fair issues), and a line below.
 #
-# `altstore: true` also lists the app in App Fair's AltStore source (https://appfair.net/altstore.json),
-# which appfair.net's build writes from the marketplace's catalog: AltStore PAL installs the same
-# package from the same release assets. The app has to list AltStore PAL as a marketplace in App
-# Store Connect as well.
+# Published catalog apps also appear in https://appfair.net/altstore.json by default.
+# Enable both marketplaces and their notifications in App Store Connect. Set
+# `altstore: false` to distribute through App Fair alone. List additional signed
+# entitlements here because the Day storefront supplies only privacy usage descriptions.
 
 apps:
-  # The marketplace client itself, distributed from the App Fair website.
+  # The marketplace client installs directly from the App Fair website.
   "6480579814":
     title: App Fair
     repository: App-Fair/App-Fair
     bundle-id: org.appfair.AppFair
+    altstore: false
+  "6740916318":
+    title: Day-Plan
+    repository: Day-Plan/Day-Plan
+    bundle-id: org.appfair.app.SkipNotes
   "1640618584":
     title: Net Skip
     repository: Net-Skip/Net-Skip
     bundle-id: org.appfair.app.Net-Skip
+    entitlements:
+      - aps-environment
+      - com.apple.developer.applesignin
+      - com.apple.developer.authentication-services.autofill-credential-provider
+      - com.apple.developer.browser.app-installation
+      - com.apple.developer.siri
+      - com.apple.developer.web-browser
+      - com.apple.security.application-groups
+      - keychain-access-groups
   "6832401867":
     title: Fleet Reader
     repository: Fleet-Reader/Fleet-Reader
@@ -32,7 +46,6 @@ apps:
     title: Games Fair
     repository: Games-Fair/Games-Fair
     bundle-id: org.appfair.app.Faire-Games
-    altstore: true
   "1639831676":
     title: Stanza Redux
     repository: Stanza-Redux/Stanza-Redux

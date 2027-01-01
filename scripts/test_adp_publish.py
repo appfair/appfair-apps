@@ -170,6 +170,11 @@ class NotifyTests(unittest.TestCase):
 
 
 class MarketplaceListTests(unittest.TestCase):
+    def test_day_plan_package_maps_to_its_own_release(self):
+        entry = ap.listed("6740916318")
+        self.assertEqual(entry["repository"], "Day-Plan/Day-Plan")
+        self.assertEqual(entry["bundle-id"], "org.appfair.app.SkipNotes")
+
     def test_every_entry_names_a_repository_and_bundle_id(self):
         import yaml
 
@@ -178,6 +183,47 @@ class MarketplaceListTests(unittest.TestCase):
             self.assertTrue(item.isdigit(), item)
             self.assertRegex(entry["repository"], r"^[\w.-]+/[\w.-]+$")
             self.assertTrue(entry["bundle-id"])
+            if "altstore" in entry:
+                self.assertIsInstance(entry["altstore"], bool)
+            entitlements = entry.get("entitlements", [])
+            self.assertIsInstance(entitlements, list)
+            self.assertTrue(all(isinstance(key, str) and key for key in entitlements))
+            self.assertEqual(len(entitlements), len(set(entitlements)))
+
+
+class AltStoreTests(unittest.TestCase):
+    # Synthetic IDs and transport. The Apple key blobs and GitHub token must never go to PAL.
+    package = "00000000-0000-4000-8000-000000000123"
+
+    def notify(self, settings, *, available=True, status=404):
+        send = Recorder({
+            ap.MARKETPLACE_API + "/v1/published":
+                (200, json.dumps({"available": available, "packageId": self.package}).encode()),
+            ap.ALTSTORE_ADPS + "/": (status, b"{}"),
+            ap.ALTSTORE_ADPS: (202, b"{}"),
+        })
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ap, "listed", return_value={
+            "repository": "Net-Skip/Net-Skip", "bundle-id": "org.appfair.app.Net-Skip", **settings
+        }):
+            args = Namespace(event=event(Path(d), revisionId="different-revision"), repo="Net-Skip/Net-Skip", tag="2.0.0")
+            self.assertEqual(ap.cmd_notify(args, send, token=lambda: "OIDC"), 0)
+        self.assertEqual(send.calls[0][1], "OIDC")
+        return send.calls[1:]
+
+    def test_only_missing_packages_are_requested_without_credentials(self):
+        for settings in ({}, {"altstore": True}):
+            check, process = self.notify(settings)
+            self.assertEqual(check, (ap.ALTSTORE_ADPS + "/" + self.package, "", None))
+            self.assertEqual(process[:2], (ap.ALTSTORE_ADPS, ""))
+            self.assertEqual(json.loads(process[2]), {"adpID": self.package})
+        for status in (200, 202, 503):
+            self.assertEqual(len(self.notify({}, status=status)), 1)
+
+    def test_opted_out_withdrawn_or_mismatched_releases_never_contact_pal(self):
+        self.assertEqual(self.notify({"altstore": False}), [])
+        self.assertEqual(self.notify({}, available=False), [])
+        self.assertEqual(self.notify({"bundle-id": "example.other"}), [])
+        self.assertEqual(self.notify({"repository": "Other/Other"}), [])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ itself; nothing here is secret. adp.yml then:
     release_upload.py upload --repo … --tag … --dir adp --all-files --no-promote
     adp_publish.py notify --event "$GITHUB_EVENT_PATH" --repo … --tag …   tell the marketplace
 
-and the marketplace starts redirecting iOS's downloads to the release assets. `ingest` asks the
+and the marketplace streams the assets and queues a rebuild of both catalogs. `ingest` asks the
 marketplace to take a version in again, which sends a fresh `adp-available` here.
 
 Every file is published as `x-adp-<appleVersionId>-<path with / as ->`, the name the marketplace
@@ -30,6 +30,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -38,6 +39,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.github.com"
 MARKETPLACE_API = "https://api.appfair.cloud"
+ALTSTORE_ADPS = "https://api.altstore.io/adps"
 AUDIENCE = "https://api.appfair.cloud"
 
 
@@ -214,6 +216,18 @@ def post(path: str, body: dict, token: str, send=http) -> tuple[int, bytes]:
     )
 
 
+def ensure_altstore(package_id: str, send=http) -> None:
+    """Apple normally notifies PAL. Fill in a missed notification once on publication."""
+    # PAL takes the parent package UUID, never the revision or numeric version.
+    package_id = str(uuid.UUID(package_id))
+    status, _ = send(f"{ALTSTORE_ADPS}/{package_id}")
+    if status == 404:
+        status, _ = send(ALTSTORE_ADPS, data=json.dumps({"adpID": package_id}).encode(),
+                         headers={"Content-Type": "application/json"})
+    if not 200 <= status < 300:
+        emit("warning", f"Check AltStore PAL processing for this release (HTTP {status}).")
+
+
 def cmd_notify(args: argparse.Namespace, send=http, token=oidc_token) -> int:
     adp = payload(args.event)
     status, body = post(
@@ -227,6 +241,16 @@ def cmd_notify(args: argparse.Namespace, send=http, token=oidc_token) -> int:
         emit("error", f"the marketplace did not accept the release ({status}): {body[:300].decode(errors='replace')}")
         return 1
     emit("notice", f"attached files for {adp['bundleId']} {adp['shortVersion']} from {args.repo} {args.tag}")
+    # The App Fair callback has already queued the catalog rebuild. PAL errors
+    # must not cause the Publisher to upload these same assets again.
+    result = json.loads(body)
+    entry = listed(adp["appleItemId"])
+    if (result.get("available") and result.get("packageId") and entry.get("altstore") is not False
+            and entry["repository"] == args.repo and entry["bundle-id"] == adp["bundleId"]):
+        try:
+            ensure_altstore(result["packageId"], send)
+        except (OSError, ValueError) as exc:
+            emit("warning", f"Could not check AltStore PAL processing ({type(exc).__name__}).")
     return 0
 
 

@@ -39,6 +39,25 @@ every released Android package, so there is nothing to submit to it.
 Everything else about the app (its name, icon, version, permissions, store listing and
 screenshots) comes from the app's repository at that commit.
 
+## Alternative iOS marketplaces
+
+For a catalog app, enable App Fair and AltStore PAL with notifications in App Store
+Connect. Add the Apple item ID, repository and exact bundle ID to
+[`marketplace.yaml`](marketplace.yaml). Omit `altstore` to use both marketplaces or set
+`altstore: false` for App Fair alone. Include any additional signed entitlement names
+under `entitlements`. The site takes privacy usage descriptions from the iOS storefront.
+Keep these declarations up to date when changing an app or its extensions.
+
+This is separate from the submission manifest's `distribution` list. After Apple
+notarizes a version, approve the existing `store` deployment in [adp.yml](.github/workflows/adp.yml).
+The publication callback queues one site rebuild for both the App Index and
+[AltStore PAL source](https://appfair.net/altstore.json). A missing PAL processing
+record (HTTP 404) triggers a [processing request](https://faq.altstore.io/developers/rest-api)
+using only the parent ADP ID. An AltStore outage produces a warning and leaves the
+App Fair publication intact. For preexisting packages or failed processing, check
+the parent ID with AltStore before requesting processing. Manual App Fair ingestion
+via `adp.yml` takes the **revision** ID instead.
+
 ## The three stages
 
 Building a submitted app runs code its author wrote: `build.rs`, Gradle and Xcode build phases,

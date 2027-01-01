@@ -4,7 +4,7 @@
 # Fair as its marketplace: the package zip and each variant's and delta's download URL, all
 # short-lived, none secret (the key blobs stay with the marketplace). This attaches the files to
 # the release of the repository marketplace.yaml names, with the App Fair Publisher's token, then
-# tells the marketplace, which starts redirecting iOS's downloads to them.
+# tells the marketplace, which streams the files and queues the App Index and AltStore build.
 #
 # The Publisher's key is a secret of the `store` environment, so its reviewers release each run.
 #
@@ -70,7 +70,7 @@ jobs:
         run: |
           python3 scripts/release_upload.py upload --repo "$REPO" --tag "$TAG" --dir adp \
             --all-files --no-promote --missing-access error
-      - name: Tell the marketplace
+      - name: Notify App Fair and check AltStore PAL processing
         env:
           REPO: ${{ steps.plan.outputs.repo }}
           TAG: ${{ steps.plan.outputs.tag }}
