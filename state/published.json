@@ -117,15 +117,15 @@
       "packages": {
         "android-material": {
           "asset": "stanza-redux-appfair-android-material-unsigned.apk",
-          "sha256": "5c8c7054b2fc51986a74bc15697e0bc7903b955812f9b0e5c89cc23d23cbceaa",
-          "size": 56952770,
-          "versionCode": 51
+          "sha256": "cf2961b4312457f6bcd5665cee98bc0c743a944e20b5ee5286a25e8a05fe08ef",
+          "size": 57444290,
+          "versionCode": 52
         }
       },
-      "published": "2026-12-23T07:05:29Z",
+      "published": "2027-01-01T08:30:49Z",
       "repo": "https://github.com/Stanza-Redux/Stanza-Redux",
-      "run": "https://github.com/appfair/appfair-apps/actions/runs/51268938898",
-      "tag": "v2.2.16",
+      "run": "https://github.com/appfair/appfair-apps/actions/runs/53111661928",
+      "tag": "v2.2.17",
       "tags": {
         "apple-app-store": "v2.2.16",
         "google-play-store": "v2.2.16"
@@ -133,5 +133,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2027-01-01T08:17:31Z"
+  "updated": "2027-01-01T08:30:49Z"
 }
