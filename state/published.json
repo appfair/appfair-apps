@@ -19,8 +19,8 @@
       "run": "https://github.com/appfair/appfair-apps/actions/runs/53108146329",
       "tag": "v1.0.8",
       "tags": {
-        "apple-app-store": "v1.0.5",
-        "google-play-store": "v1.0.5"
+        "apple-app-store": "v1.0.8",
+        "google-play-store": "v1.0.8"
       },
       "title": "Day-Plan"
     },
@@ -133,5 +133,5 @@
       "title": "Stanza Redux"
     }
   },
-  "updated": "2027-01-01T07:52:15Z"
+  "updated": "2027-01-01T08:17:31Z"
 }
