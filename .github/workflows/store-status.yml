@@ -1,0 +1,32 @@
+# Only the default branch consumes the public feed. No submission code or store keys.
+name: store status comments
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+concurrency:
+  group: store-status-comments
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: github.repository == 'appfair/appfair-apps' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The submission may have merged before the latest release.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Comment on the merged submissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/store_status.py --post

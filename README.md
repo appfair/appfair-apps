@@ -228,6 +228,31 @@ read-only token, so the run that writes the summary cannot post it; `comment.yml
 from the default branch, downloads the summary and comments. It checks out nothing from the
 submission.
 
+## Store status comments
+
+When Apple or Google Play reports a new stage, the `store-status.yml` workflow adds
+a comment on the merged submission PR. It runs every 15 minutes and can also be run
+manually on `main`. The [status service](https://status.appfair.cloud/) checks the stores
+every 15 minutes, so comments may lag by two polling intervals plus any Actions delay.
+Only stages observed by the collector can appear.
+
+The workflow reads structured transitions in the [Atom feed](https://status.appfair.cloud/feed.atom).
+It finds the commit on the first-parent history of `main` that introduced that exact
+tag in `apps/<token>.yaml` and requires a single matching merged PR. It skips ambiguous
+matches. A newly added app uses the same workflow with no extra credentials.
+
+The first run starts at the commit that added the workflow to `main`. Each subsequent
+run checks back six hours before the last successful run, allowing time for a pending
+merge and recovering from outages. A hidden event marker on each `github-actions[bot]`
+comment prevents duplicates. A second review of the same version has its own event ID.
+The workflow only needs the built-in job token with read access to contents and Actions,
+and write access to pull requests. It has no access to the store environment.
+
+For a read-only preview from a full checkout of `main`, run `python3 scripts/store_status.py`
+with GitHub CLI authenticated. It previews the past day by default. Use
+`--since 2027-01-01T00:00:00Z` to choose an earlier UTC time. A manual run on GitHub
+posts pending updates under the same rules as the schedule.
+
 ## What each side supplies
 
 **The maintainer** supplies a public Day project with a release tag, the canonical bundle id and a
