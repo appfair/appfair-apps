@@ -30,6 +30,7 @@ def manifest(size=len(IPA), digest=hashlib.sha256(IPA).hexdigest()) -> bytes:
             "appleItemId": "1640618584",
             "appleVersionId": VERSION,
             "bundleId": "org.appfair.app.Net-Skip",
+            "shortVersionString": "2.1.4", "bundleVersion": "250",
             "variants": [
                 {
                     "publicId": "v1",
@@ -57,8 +58,8 @@ def event(dir_: Path, **over) -> str:
         "appleItemId": "1640618584",
         "appleVersionId": VERSION,
         "bundleId": "org.appfair.app.Net-Skip",
-        "shortVersion": "2.0.0",
-        "bundleVersion": "240",
+        "shortVersion": "2.1.4",
+        "bundleVersion": "250",
         "zip": "https://cdn/adp.zip",
         "files": [
             {"name": f"x-adp-{VERSION}-manifest.json", "source": "zip:manifest.json"},
@@ -95,12 +96,12 @@ class PlanTests(unittest.TestCase):
 
     def test_finds_the_release_by_its_v_tag_then_bare(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GITHUB_OUTPUT": f"{d}/out"}):
-            get = Recorder({f"{ap.API}/repos/Net-Skip/Net-Skip/releases/tags/2.0.0": (200, b"{}")})
+            get = Recorder({f"{ap.API}/repos/Net-Skip/Net-Skip/releases/tags/2.1.4": (200, b"{}")})
             self.assertEqual(ap.cmd_plan(Namespace(event=event(Path(d))), get), 0)
             out = Path(f"{d}/out").read_text()
             self.assertIn("repo=Net-Skip/Net-Skip", out)
-            self.assertIn("tag=2.0.0", out)
-            self.assertEqual([c[0].rsplit("/", 1)[1] for c in get.calls], ["v2.0.0", "2.0.0"])
+            self.assertIn("tag=2.1.4", out)
+            self.assertEqual([c[0].rsplit("/", 1)[1] for c in get.calls], ["v2.1.4", "2.1.4"])
 
     def test_refuses_unlisted_apps_and_wrong_bundle_ids(self):
         with tempfile.TemporaryDirectory() as d:
@@ -151,7 +152,7 @@ class NotifyTests(unittest.TestCase):
     def test_notify_echoes_the_apple_revision_when_present(self):
         send = Recorder({"https://api.appfair.cloud/v1/published": (200, b'{"available":true}')})
         with tempfile.TemporaryDirectory() as d:
-            args = Namespace(event=event(Path(d), revisionId="revision-2"), repo="Net-Skip/Net-Skip", tag="2.0.0")
+            args = Namespace(event=event(Path(d), revisionId="revision-2"), repo="Net-Skip/Net-Skip", tag="2.1.4")
             self.assertEqual(ap.cmd_notify(args, send, token=lambda: "OIDC"), 0)
         self.assertEqual(json.loads(send.calls[0][2])["revisionId"], "revision-2")
 
@@ -159,13 +160,13 @@ class NotifyTests(unittest.TestCase):
     def test_tells_the_marketplace_with_the_oidc_token(self):
         send = Recorder({"https://api.appfair.cloud/v1/published": (200, b'{"available":true}')})
         with tempfile.TemporaryDirectory() as d:
-            args = Namespace(event=event(Path(d)), repo="Net-Skip/Net-Skip", tag="2.0.0")
+            args = Namespace(event=event(Path(d)), repo="Net-Skip/Net-Skip", tag="2.1.4")
             self.assertEqual(ap.cmd_notify(args, send, token=lambda: "OIDC"), 0)
         url, token, data = send.calls[0]
         self.assertEqual(token, "OIDC")
         self.assertEqual(
             json.loads(data),
-            {"appleItemId": "1640618584", "appleVersionId": VERSION, "repo": "Net-Skip/Net-Skip", "tag": "2.0.0"},
+            {"appleItemId": "1640618584", "appleVersionId": VERSION, "repo": "Net-Skip/Net-Skip", "tag": "2.1.4"},
         )
 
 
@@ -205,7 +206,7 @@ class AltStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ap, "listed", return_value={
             "repository": "Net-Skip/Net-Skip", "bundle-id": "org.appfair.app.Net-Skip", **settings
         }):
-            args = Namespace(event=event(Path(d), revisionId="different-revision"), repo="Net-Skip/Net-Skip", tag="2.0.0")
+            args = Namespace(event=event(Path(d), revisionId="different-revision"), repo="Net-Skip/Net-Skip", tag="2.1.4")
             self.assertEqual(ap.cmd_notify(args, send, token=lambda: "OIDC"), 0)
         self.assertEqual(send.calls[0][1], "OIDC")
         return send.calls[1:]

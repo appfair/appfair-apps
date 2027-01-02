@@ -1,0 +1,41 @@
+{
+  "appleItemId": "6740916318",
+  "build": "69",
+  "bundleId": "org.appfair.app.SkipNotes",
+  "commit": "ec0b683cc4231dc948e6e4fad370fa08fc52c7ac",
+  "components": {
+    "org.appfair.app.SkipNotes": {
+      "capabilities": [
+        "arm64"
+      ],
+      "displayName": "Day-Plan",
+      "entitlements": {},
+      "minimumOS": "15.0",
+      "privacy": {
+        "NSFaceIDUsageDescription": {
+          "ar": "فتح بيانات دخول WebDAV المحمية على هذا الجهاز.",
+          "de": "Geschützte WebDAV-Zugangsdaten auf diesem Gerät entsperren.",
+          "en": "Unlock protected WebDAV credentials on this device.",
+          "es": "Desbloquea las credenciales de WebDAV protegidas en este dispositivo.",
+          "fr": "Déverrouillez les identifiants WebDAV protégés sur cet appareil.",
+          "hi": "इस डिवाइस पर सुरक्षित WebDAV लॉगिन विवरण अनलॉक करें।",
+          "id": "Buka kunci kredensial WebDAV yang dilindungi di perangkat ini.",
+          "it": "Sblocca le credenziali WebDAV protette su questo dispositivo.",
+          "ja": "この端末に保護されている WebDAV の認証情報をロック解除します。",
+          "ko": "이 기기에 보관된 WebDAV 인증 정보의 잠금을 해제합니다.",
+          "pt-BR": "Desbloqueie as credenciais WebDAV protegidas neste dispositivo.",
+          "ru": "Разблокировать защищённые данные для входа в WebDAV на этом устройстве.",
+          "zh-Hans": "解锁此设备上受保护的 WebDAV 登录凭据。"
+        }
+      },
+      "signedEntitlements": {},
+      "urlSchemes": [
+        "dayplan"
+      ]
+    }
+  },
+  "privacyManifests": {},
+  "sha256": "17481398afe59f54d3804f7d05d2f6dd8643b9aad28d9ff5892028f4ed67fde0",
+  "token": "Day-Plan",
+  "version": "1.0.8"
+}

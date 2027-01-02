@@ -67,6 +67,15 @@
       "maxLength": 200,
       "description": "One line about the app for people reading the catalog. The stores show the listing from the app's own repository."
     },
+    "marketplace": {
+      "type": "object",
+      "description": "Distribution of approved iOS packages. Both marketplaces default on after a verified Apple submission. Disabling App Fair also disables PAL.",
+      "additionalProperties": false,
+      "properties": {
+        "appfair": { "type": "boolean", "default": true },
+        "altstore": { "type": "boolean" }
+      }
+    },
     "screenshots": {
       "type": "boolean",
       "default": true,

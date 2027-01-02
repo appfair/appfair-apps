@@ -1,0 +1,75 @@
+{
+  "appleItemId": "1640618584",
+  "build": "250",
+  "bundleId": "org.appfair.app.Net-Skip",
+  "commit": "ef6d2483961d2f25d8798a2bf297538b257df655",
+  "components": {
+    "org.appfair.app.Net-Skip": {
+      "capabilities": [
+        "arm64"
+      ],
+      "displayName": "Net Skip",
+      "entitlements": {
+        "aps-environment": "$(DAY_APNS_ENVIRONMENT)",
+        "com.apple.developer.applesignin": [
+          "Default"
+        ],
+        "com.apple.developer.authentication-services.autofill-credential-provider": true,
+        "com.apple.developer.browser.app-installation": true,
+        "com.apple.developer.siri": true,
+        "com.apple.developer.web-browser": true,
+        "com.apple.security.application-groups": [
+          "group.org.appfair",
+          "group.org.appfair.app"
+        ],
+        "keychain-access-groups": [
+          "$(AppIdentifierPrefix)org.appfair"
+        ]
+      },
+      "minimumOS": "15.0",
+      "privacy": {
+        "NSCameraUsageDescription": {
+          "en": "Net Skip needs access to your camera so that websites you visit can use it for video calls, scanning QR codes, and capturing photos when you grant them permission."
+        },
+        "NSLocationWhenInUseUsageDescription": {
+          "en": "Net Skip uses your location to provide location-aware features to websites you visit, such as maps, local search results, and weather information when you grant them permission."
+        },
+        "NSMicrophoneUsageDescription": {
+          "en": "Net Skip needs access to your microphone so that websites you visit can use it for voice and video calls, voice search, and recording audio when you grant them permission."
+        },
+        "NSMotionUsageDescription": {
+          "en": "Net Skip uses motion and orientation data so that websites you visit can offer interactive experiences that respond to how you move and tilt your device when you grant them permission."
+        },
+        "NSSpeechRecognitionUsageDescription": {
+          "en": "Net Skip uses speech recognition so that you can dictate URLs, search queries, and form input by voice instead of typing."
+        }
+      },
+      "signedEntitlements": {
+        "aps-environment": "production",
+        "com.apple.developer.applesignin": [
+          "Default"
+        ],
+        "com.apple.developer.authentication-services.autofill-credential-provider": true,
+        "com.apple.developer.browser.app-installation": true,
+        "com.apple.developer.siri": true,
+        "com.apple.developer.web-browser": true,
+        "com.apple.security.application-groups": [
+          "group.org.appfair",
+          "group.org.appfair.app"
+        ],
+        "keychain-access-groups": [
+          "25KG25YA3R.org.appfair"
+        ]
+      },
+      "urlSchemes": [
+        "http",
+        "https",
+        "net-skip"
+      ]
+    }
+  },
+  "privacyManifests": {},
+  "sha256": "43741405159907d186aaa87c90d2ef6e6bd92b73f99c8aeeeee2c00000f07a30",
+  "token": "Net-Skip",
+  "version": "2.1.4"
+}

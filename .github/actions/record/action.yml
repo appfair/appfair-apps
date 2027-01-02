@@ -86,6 +86,14 @@ runs:
         merge-multiple: true
         path: ${{ runner.temp }}/release-records
 
+    - name: Collect signed iOS marketplace records
+      if: inputs.part == 'all' && contains(steps.outcome.outputs.published, 'apple-app-store')
+      uses: actions/download-artifact@v8
+      with:
+        pattern: marketplace-record-*
+        merge-multiple: false
+        path: ${{ runner.temp }}/marketplace-records
+
     # On `main`, which carries the submission by now. Another run can record at the same moment,
     # so a push that loses to one starts again from what `main` has become.
     - name: Record it on main
@@ -107,7 +115,9 @@ runs:
             --released "$RELEASED" --published "$PUBLISHED" \
             --packages "$RUNNER_TEMP/release-records" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          git add state/published.json
+          python3 scripts/marketplace.py generate --matrix "$MATRIX" --published "$PUBLISHED" \
+            --records "$RUNNER_TEMP/marketplace-records"
+          git add state/published.json state/marketplace marketplace.yaml
           if git diff --cached --quiet; then
             echo "nothing changed"
             exit 0

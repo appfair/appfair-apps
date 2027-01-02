@@ -87,6 +87,13 @@ jobs:
             review/review.md
             review/review-pr.txt
           if-no-files-found: error
+      - name: Keep generated marketplace records out of app submissions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA...HEAD" -- apps/; then
+            git diff --exit-code "$BASE_SHA...HEAD" -- marketplace.yaml state/marketplace/
+          fi
       - name: Run the catalog's selftest
         run: python3 scripts/queue.py selftest
       - name: Validate every submission
@@ -272,9 +279,7 @@ jobs:
           path: listing
           if-no-files-found: error
 
-  # Stage A. The only job that runs the app's code: its build.rs, its Gradle and Xcode phases,
-  # its dependencies. No secrets reach it, and it produces files.
-  # The reviewer's comment, posted once verify has cut each listing out of its release, so the
+  # The reviewer's comment includes the listing and validation’s permission report, so the
   # screenshots it shows are the files the stores will receive. That is still before the
   # submission stage waits for approval, which is when the comment is read. A failed verify
   # leaves its app's listing out; the comment still carries the source summary. A pull request
@@ -282,7 +287,7 @@ jobs:
   # write the comment; comment.yml covers a fork's.
   review:
     name: review
-    needs: [plan, verify]
+    needs: [plan, verify, validate]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0' }}
     runs-on: ubuntu-latest
     permissions:
@@ -293,6 +298,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Collect the iOS permission comparison
+        if: needs.validate.result == 'success' && contains(needs.plan.outputs.build-matrix, 'ios-uikit')
+        uses: actions/download-artifact@v8
+        with:
+          name: marketplace-review-${{ fromJSON(needs.plan.outputs.matrix).include[0].token }}
+          path: marketplace-reviews
       - name: Collect the listings
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -311,13 +322,16 @@ jobs:
             > artifacts.json
           cat artifacts.json
       - name: Summarize the source changes
-        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 scripts/queue.py review --changed-from "${{ github.event.pull_request.base.sha }}" \
             --listing listing --artifacts artifacts.json --out review.md
+          if [ -f marketplace-reviews/review.md ]; then
+            printf '\n\n' >> review.md
+            cat marketplace-reviews/review.md >> review.md
+          fi
           echo "${{ github.event.pull_request.number }}" > review-pr.txt
       - name: Post the summary
         if: github.event.pull_request.head.repo.full_name == github.repository
@@ -334,6 +348,7 @@ jobs:
             review-pr.txt
           if-no-files-found: ignore
 
+  # Stage A runs app code without credentials for the stores.
   build:
     name: build ${{ matrix.token }} ${{ matrix.target }}
     needs: [plan, lint, verify]
@@ -397,7 +412,7 @@ jobs:
   #
   # The release: the Android packages, signed and attached to the app's own release.
   release:
-    needs: [plan, lint, verify, validate]
+    needs: [plan, lint, verify, validate, review]
     if: needs.plan.outputs.count != '0'
     uses: ./.github/workflows/release.yml
     secrets: inherit
@@ -406,7 +421,7 @@ jobs:
 
   # The stores, each on its own. A submission that names none has no job here.
   submit:
-    needs: [plan, lint, verify, validate]
+    needs: [plan, lint, verify, validate, review]
     if: needs.plan.outputs.count != '0' && needs.plan.outputs.publishes != '0'
     uses: ./.github/workflows/submit.yml
     secrets: inherit

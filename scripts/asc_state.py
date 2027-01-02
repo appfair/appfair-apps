@@ -208,6 +208,7 @@ def main(argv=None) -> int:
     parser.add_argument("--version", help="the version string, such as 2.0.2")
     parser.add_argument("--build", help="the build number, such as 36")
     parser.add_argument("--metadata", help="`day metadata --json`, to take the numbers from")
+    parser.add_argument("--item-out", type=Path, help="write the Apple item ID resolved from the bundle ID")
     parser.add_argument("--target", default="ios-uikit", help="the target `--metadata` resolves")
     parser.add_argument(
         "--expect",
@@ -260,7 +261,12 @@ def main(argv=None) -> int:
     if "error" in apps or not apps.get("data"):
         print(f"::error::App Store Connect does not know {args.bundle_id}: {apps}")
         return 1
+    if len(apps["data"]) != 1:
+        print("::error::ambiguous App Store Connect identity")
+        return 1
     app = apps["data"][0]["id"]
+    if args.item_out:
+        args.item_out.write_text(str(app))
 
     if args.preflight:
         ok, lines, problems = preflight(token, app, args.version, args.build)

@@ -66,7 +66,8 @@ runs:
         set -euo pipefail
         python3 - <<'PY' >> "$GITHUB_OUTPUT"
         import os, yaml
-        paths = yaml.safe_load(open("policy.yaml"))["app-data-paths"]
+        policy = yaml.safe_load(open("policy.yaml"))
+        paths = policy["app-data-paths"] + policy["ios-signing-paths"]
         print("sparse<<EOF")
         print("\n".join(paths))
         print("EOF")
@@ -183,6 +184,26 @@ runs:
           --target "${{ inputs.target }}" \
           --sidecars "${{ inputs.packages }}" \
           --expect-commit "${{ inputs.ref }}"
+
+    - name: Inspect the iOS marketplace permissions for review
+      if: inputs.target == 'ios-uikit'
+      shell: bash
+      env:
+        IPA: ${{ steps.pick.outputs.primary }}
+        TOKEN: ${{ inputs.token }}
+        FLAVOR: ${{ inputs.flavor }}
+      run: |
+        python3 scripts/marketplace.py review --token "$TOKEN" --ipa "$IPA" --metadata metadata.json \
+          --flavor "$FLAVOR" --output marketplace-review
+
+    - name: Retain the reviewed declarations for the signer
+      if: inputs.target == 'ios-uikit'
+      uses: actions/upload-artifact@v7
+      with:
+        name: marketplace-review-${{ inputs.token }}
+        path: marketplace-review
+        if-no-files-found: error
+        overwrite: true
 
     - name: Scan for malware
       shell: bash

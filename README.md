@@ -41,15 +41,48 @@ screenshots) comes from the app's repository at that commit.
 
 ## Alternative iOS marketplaces
 
-For a catalog app, enable App Fair and AltStore PAL with notifications in App Store
-Connect. Add the Apple item ID, repository and exact bundle ID to
-[`marketplace.yaml`](marketplace.yaml). Omit `altstore` to use both marketplaces or set
-`altstore: false` for App Fair alone. Include any additional signed entitlement names
-under `entitlements`. The site takes privacy usage descriptions from the iOS storefront.
-Keep these declarations up to date when changing an app or its extensions.
+For a new iOS submission, set the App Store Connect item ID in the pinned Day
+manifest (`store.apple-app-id`). Enable App Fair and AltStore PAL with notifications
+in App Store Connect. Submit the usual single `apps/<token>.yaml` change. The
+registry generates [marketplace.yaml](marketplace.yaml) as part of recording successful
+Apple uploads. Leave generated files out of submission PRs.
 
-This is separate from the submission manifest's `distribution` list. After Apple
-notarizes a version, approve the existing `store` deployment in [adp.yml](.github/workflows/adp.yml).
+Both marketplaces default on for verified uploads. To opt out of PAL, include
+`marketplace: {altstore: false}` in the submission. To disable both, use
+`marketplace: {appfair: false}`. The submission's `distribution` fields still
+control which packages are built and submitted to stores. A marketplace setting
+alone cannot establish Apple enrollment or publish a package. App Fair's own
+website installer has its own fixed identity check in `adp_publish.py` and no
+catalog entry.
+
+### Review and publication
+
+1. Validation inspects the proposed IPA and reads the pinned Release signing
+   declarations. The review comment reports differences in named capabilities,
+   usage descriptions (including translations), embedded apps, extensions, URLs,
+   device requirements and privacy manifests. The workflow artifact
+   `marketplace-review-<token>/review.json` contains the proposed values.
+2. The existing store approval covers this comparison. Before upload the signing
+   job verifies the whole signature, team, every embedded executable's entitlement
+   values and package metadata against the proposal. App Store Connect must return
+   the same Apple ID for the resolved bundle. For an unsigned extension with
+   capabilities, supply the matching declaration at
+   `platform/ios/<extension>/<extension>.entitlements` in the app's source.
+   Pre-signed extensions can supply their declarations through their signatures.
+3. The signing job saves a scoped `marketplace-record-<token>` artifact.
+   Only a successful Apple job can promote it. On each recording attempt the
+   registry reads the current main branch, validates the token, tag and commit,
+   and writes `state/marketplace/<token>/<version>-<build>.json` alongside
+   `state/published.json` and the generated YAML. Older records remain available
+   when a newer app version is still under review. Changes to an existing Apple ID, bundle ID
+   or repository require separate
+   identity review. A conflicting record for the same version and build is rejected.
+4. After Apple notarizes a version, approve the existing `store` deployment in
+   [adp.yml](.github/workflows/adp.yml). If its callback races the recording job,
+   the publisher checks the registry on main every 30 seconds for up to ten
+   minutes. A missing approval stops publication. Once the receipt is present,
+   retry ingestion using the Apple package revision ID if necessary.
+
 The publication callback queues one site rebuild for both the App Index and
 [AltStore PAL source](https://appfair.net/altstore.json). A missing PAL processing
 record (HTTP 404) triggers a [processing request](https://faq.altstore.io/developers/rest-api)
@@ -57,6 +90,27 @@ using only the parent ADP ID. An AltStore outage produces a warning and leaves t
 App Fair publication intact. For preexisting packages or failed processing, check
 the parent ID with AltStore before requesting processing. Manual App Fair ingestion
 via `adp.yml` takes the **revision** ID instead.
+
+### Verification and recovery
+
+Run `python3 scripts/marketplace.py generate --check` from the repository root.
+This checks reproducibility, collisions, and coverage of recorded Apple versions.
+To regenerate after an approved policy or historical record correction, run
+`python3 scripts/marketplace.py generate` and review the diff. The generator has
+no Git operations. Keep history when removing an app so another submission
+cannot take over its identity.
+
+A retry using `ios submit` references the original uploaded build. It requires its
+original record and never substitutes a new binary's digest. If Apple accepted
+the binary before the job failed, recover the matching signed artifact from that
+approved run, verify its commit, version and build in App Store Connect, and
+review the record separately before retrying. Never infer permissions from the
+latest source or add an empty entry to work around a missing record.
+
+For the initial rollout, update the appfair.net reader first. It accepts both the
+previous file and schema 2. The generated file groups permissions by
+`version+build`. Details about the first records and the historical Games Fair
+package are in [state/marketplace](state/marketplace/README.md).
 
 ## The three stages
 

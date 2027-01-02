@@ -41,7 +41,7 @@ STATE = ROOT / "state" / "published.json"
 
 # The keys a submission may carry; anything else is rejected as a typo. A channel's settings live
 # under its name, and policy.yaml lists the channels and the settings each one takes.
-TOP_LEVEL = {"token", "title", "tag", "commit", "distribution", "summary", "id", "android-id", "screenshots"}
+TOP_LEVEL = {"token", "title", "tag", "commit", "distribution", "summary", "id", "android-id", "screenshots", "marketplace"}
 
 # What each store accepts as an id. Apple takes letters, digits, hyphens and periods; Play takes a
 # Java package name, which rules the hyphen out and wants every segment to start with a letter.
@@ -273,6 +273,13 @@ def validate_app(app: App, policy: Policy, others: list[App] | None = None) -> l
     unknown = set(data) - TOP_LEVEL - set(known_channels)
     if unknown:
         bad(f"unknown key(s): {', '.join(sorted(unknown))}")
+
+    if "marketplace" in data:
+        from marketplace import policy as marketplace_policy
+        try:
+            marketplace_policy(data)
+        except ValueError as error:
+            bad(str(error))
 
     if "screenshots" in data and not isinstance(data.get("screenshots"), bool):
         bad("screenshots takes true or false: whether the submission replaces the stores' screenshots")

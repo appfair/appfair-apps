@@ -28,6 +28,7 @@ import io
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -56,7 +57,7 @@ def payload(event_path: str) -> dict:
     adp = (event.get("client_payload") or {}).get("adp")
     if not isinstance(adp, dict):
         raise SystemExit("the event carries no client_payload.adp")
-    for key in ("appleItemId", "appleVersionId", "bundleId", "shortVersion", "zip", "files"):
+    for key in ("appleItemId", "appleVersionId", "bundleId", "shortVersion", "bundleVersion", "zip", "files"):
         if not adp.get(key):
             raise SystemExit(f"client_payload.adp has no {key}")
     return adp
@@ -64,7 +65,12 @@ def payload(event_path: str) -> dict:
 
 def listed(item: str) -> dict:
     """The marketplace.yaml entry for `item`, or exit."""
-    apps = (yaml.safe_load((ROOT / "marketplace.yaml").read_text()) or {}).get("apps") or {}
+    # App Fair's own website installer is outside the submission catalog.
+    if str(item) == "6480579814":
+        return {"title": "App Fair", "repository": "App-Fair/App-Fair",
+                "bundle-id": "org.appfair.AppFair", "altstore": False}
+    path = Path(os.environ.get("APPFAIR_MARKETPLACE_FILE", ROOT / "marketplace.yaml"))
+    apps = yaml.safe_load(path.read_text())["apps"]
     entry = apps.get(str(item))
     if not entry:
         raise SystemExit(f"Apple item {item} is not in marketplace.yaml, so it is not published")
@@ -99,11 +105,45 @@ def find_release(repo: str, version: str, token: str, get=http) -> str | None:
     return None
 
 
+def approved_build(adp, entry):
+    if not entry or entry["bundle-id"] != adp["bundleId"]:
+        return False
+    if str(adp["appleItemId"]) == "6480579814":
+        return entry["repository"] == "App-Fair/App-Fair"
+    build = entry.get("builds", {}).get(f'{adp["shortVersion"]}+{adp["bundleVersion"]}')
+    return bool(build and ("apple-version-id" not in build
+                          or build["apple-version-id"] == str(adp["appleVersionId"])))
+
+
+def await_record(adp, attempts, get=http, sleep=time.sleep):
+    """Apple can notify before the store job has recorded a successful upload.
+    Refresh just the generated file from main. Never switch the running code."""
+    if str(adp["appleItemId"]) == "6480579814":
+        return
+    for attempt in range(attempts):
+        if attempt:
+            sleep(30)
+        status, body = get(f"{API}/repos/appfair/appfair-apps/contents/marketplace.yaml?ref=main",
+                           os.environ.get("GITHUB_TOKEN", ""), headers={"Accept": "application/vnd.github.raw+json"})
+        if status == 200:
+            doc = yaml.safe_load(body)
+            if doc.get("schema") == 2 and approved_build(adp, doc["apps"].get(str(adp["appleItemId"]))):
+                return body
+    raise SystemExit("No matching approved iOS build on main. Check the store record and retry ingestion.")
+
+
 def cmd_plan(args: argparse.Namespace, get=http) -> int:
     adp = payload(args.event)
+    if getattr(args, "wait_for_record", False):
+        body = await_record(adp, 21)
+        if body:
+            Path(os.environ["APPFAIR_MARKETPLACE_FILE"]).write_bytes(body)
     entry = listed(adp["appleItemId"])
     if entry.get("bundle-id") != adp["bundleId"]:
         emit("error", f"{adp['bundleId']} is not {entry.get('title')}'s bundle id ({entry.get('bundle-id')})")
+        return 1
+    if not approved_build(adp, entry):
+        emit("error", "no approved marketplace record for this version and build")
         return 1
     repo = entry["repository"]
     tag = find_release(repo, adp["shortVersion"], os.environ.get("GITHUB_TOKEN", ""), get)
@@ -164,6 +204,10 @@ def cmd_fetch(args: argparse.Namespace, get=http) -> int:
     manifest = json.loads(manifest_bytes)
     if str(manifest.get("appleVersionId")) != str(version) or str(manifest.get("appleItemId")) != str(adp["appleItemId"]):
         emit("error", "the package's manifest names a different app or version than the event")
+        return 1
+    if any(str(manifest.get(key)) != str(adp[field]) for key, field in (
+            ("bundleId", "bundleId"), ("shortVersionString", "shortVersion"), ("bundleVersion", "bundleVersion"))):
+        emit("error", "the package does not match the approved bundle, version and build")
         return 1
     checks = expected(manifest)
     for f in adp["files"]:
@@ -270,6 +314,8 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--event", required=True, help="the repository_dispatch event (GITHUB_EVENT_PATH)")
         p.set_defaults(func=func)
+        if name == "plan":
+            p.add_argument("--wait-for-record", action="store_true")
         if name == "fetch":
             p.add_argument("--out", default="adp", help="where to put the files")
         if name == "notify":

@@ -214,7 +214,7 @@ runs:
         case "${{ inputs.channel }}" in
           apple-app-store)
             python3 scripts/asc_state.py \
-              --metadata submitted-metadata.json --target "${{ inputs.target }}" --preflight ;;
+              --metadata submitted-metadata.json --target "${{ inputs.target }}" --preflight --item-out "$RUNNER_TEMP/apple-item" ;;
           google-play-store)
             python3 scripts/play_state.py --metadata submitted-metadata.json \
               --target "${{ inputs.target }}" --preflight ;;
@@ -296,6 +296,37 @@ runs:
         IPA: ${{ steps.sign.outputs.package }}
         REQUESTED: ${{ steps.entitlements.outputs.path }}
       run: python3 scripts/ios_entitlements.py verify "$IPA" "$REQUESTED" --app-id "$APP_ID"
+
+    - name: Read the iOS permissions from validation
+      if: inputs.target == 'ios-uikit'
+      uses: actions/download-artifact@v8
+      with:
+        name: marketplace-review-${{ inputs.token }}
+        path: marketplace-review
+
+    - name: Match all signed bundles against the reviewed marketplace permissions
+      if: inputs.target == 'ios-uikit'
+      shell: bash
+      env:
+        IPA: ${{ steps.sign.outputs.package }}
+        TOKEN: ${{ inputs.token }}
+        TEAM: ${{ inputs.apple-team }}
+        LANE: ${{ inputs.lane }}
+        FLAVOR: ${{ inputs.flavor }}
+      run: |
+        python3 scripts/marketplace.py signed --token "$TOKEN" --ipa "$IPA" --metadata submitted-metadata.json \
+          --team "$TEAM" --flavor "$FLAVOR" --lane "$LANE" --apple-id "$RUNNER_TEMP/apple-item" \
+          --review marketplace-review/review.json --output marketplace-record
+
+    # The record job accepts this only if the same Apple job finishes successfully.
+    - name: Keep the signed marketplace record
+      if: inputs.target == 'ios-uikit'
+      uses: actions/upload-artifact@v7
+      with:
+        name: marketplace-record-${{ inputs.token }}
+        path: marketplace-record
+        if-no-files-found: ignore
+        overwrite: true
 
     # --- Stage the listing and upload, with the shared action --------------------------------
     # daybrite/actions' `store-upload` runs `day store stage` from the app's storefront and

@@ -49,5 +49,7 @@ jobs:
           PY
       - name: Check the action calls
         run: python3 scripts/queue.py wiring
+      - name: Check the generated marketplace and every versioned disclosure
+        run: python3 scripts/marketplace.py generate --check
       - name: Parse state/published.json
         run: python3 -c "import json; json.load(open('state/published.json'))"

@@ -1,0 +1,30 @@
+{
+  "appleItemId": "6832401867",
+  "build": "22",
+  "bundleId": "org.appfair.app.FleetReader",
+  "commit": "3f80a2fb938e0832e74f11e923ff7bf1ec1ee7a3",
+  "components": {
+    "org.appfair.app.FleetReader": {
+      "capabilities": [
+        "arm64"
+      ],
+      "displayName": "Fleet Reader",
+      "entitlements": {},
+      "minimumOS": "15.0",
+      "privacy": {},
+      "signedEntitlements": {},
+      "urlSchemes": [
+        "atom",
+        "feed",
+        "feeds",
+        "fleetreader",
+        "rss",
+        "web+feed"
+      ]
+    }
+  },
+  "privacyManifests": {},
+  "sha256": "b4a3642e956755896388afd4a3947e89eb5a485456a446907032e36cac5d4531",
+  "token": "Fleet-Reader",
+  "version": "0.4.2"
+}

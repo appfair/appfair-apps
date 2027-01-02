@@ -306,9 +306,9 @@ class FlowTests(unittest.TestCase):
     def test_the_review_comment_is_posted_before_the_run_waits_for_approval(self):
         """The run pauses at the submission stage for a reviewer, and a comment posted only when
         the run completes would arrive after the approval it exists to inform. It waits for
-        verify alone, which is what cuts the listing it shows out of the release."""
+        both the listing and package permission comparison."""
         review = WORKFLOWS["pr"]["jobs"]["review"]
-        self.assertEqual(sorted(review["needs"]), ["plan", "verify"])
+        self.assertEqual(sorted(review["needs"]), ["plan", "validate", "verify"])
         self.assertNotIn("submit", review["needs"])
         self.assertNotIn("environment", review)
         self.assertEqual(review["permissions"]["pull-requests"], "write")

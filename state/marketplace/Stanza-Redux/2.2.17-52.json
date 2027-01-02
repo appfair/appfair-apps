@@ -1,0 +1,29 @@
+{
+  "appleItemId": "1639831676",
+  "build": "52",
+  "bundleId": "org.appfair.app.Stanza-Redux",
+  "commit": "20365a836ccfc5841185c420383f5a366bf55974",
+  "components": {
+    "org.appfair.app.Stanza-Redux": {
+      "capabilities": [
+        "arm64"
+      ],
+      "displayName": "Stanza",
+      "entitlements": {},
+      "minimumOS": "15.0",
+      "privacy": {
+        "NSFaceIDUsageDescription": {
+          "en": "Unlock the WebDAV account password stored on this device."
+        }
+      },
+      "signedEntitlements": {},
+      "urlSchemes": [
+        "stanza-redux"
+      ]
+    }
+  },
+  "privacyManifests": {},
+  "sha256": "3f584fdc248f5aeb99b513b8c8bf95eefe57d53082c4dbea99a10165548d1177",
+  "token": "Stanza-Redux",
+  "version": "2.2.17"
+}

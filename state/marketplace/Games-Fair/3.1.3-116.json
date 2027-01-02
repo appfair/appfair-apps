@@ -1,0 +1,25 @@
+{
+  "appleItemId": "6761661340",
+  "build": "116",
+  "bundleId": "org.appfair.app.Faire-Games",
+  "commit": "d4a8e52539d7faf55c91ad26626cc6ac554d9823",
+  "components": {
+    "org.appfair.app.Faire-Games": {
+      "capabilities": [
+        "arm64"
+      ],
+      "displayName": "Games Fair",
+      "entitlements": {},
+      "minimumOS": "15.0",
+      "privacy": {},
+      "signedEntitlements": {},
+      "urlSchemes": [
+        "fairegames"
+      ]
+    }
+  },
+  "privacyManifests": {},
+  "sha256": "f0883145dc88a9f67b1606589828ce2abcee5b30830f64b9473fed1da5066e44",
+  "token": "Games-Fair",
+  "version": "3.1.3"
+}

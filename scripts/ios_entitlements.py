@@ -109,11 +109,19 @@ def signed_entitlements(ipa, app_id):
             raise ValueError("expected a single main executable in the signed IPA")
         with archive.open(name) as source, binary.open("wb") as dest:
             shutil.copyfileobj(source, dest)
-        # Device signatures can contain only DER. Asking codesign for XML in that
-        # case gives an empty string even when the app claims capabilities.
-        der = subprocess.check_output(["/usr/bin/codesign", "-d", "--entitlements", "-", "--der", binary])
-        xml = subprocess.check_output(["/usr/bin/derq", "query", "-x"], input=der)
-        return plistlib.loads(xml)
+        return executable_entitlements(binary)
+
+
+def executable_entitlements(binary):
+    # Device signatures can contain only DER. Asking codesign for XML in that
+    # case gives an empty string even when the app claims capabilities.
+    der = subprocess.check_output(["/usr/bin/codesign", "-d", "--entitlements", "-", "--der", binary])
+    xml = subprocess.check_output(["/usr/bin/derq", "query", "-x"], input=der)
+    return plistlib.loads(xml)
+
+
+AUTOMATIC = {"application-identifier", "com.apple.developer.team-identifier",
+             "beta-reports-active", "get-task-allow"}
 
 
 def verify(requested, signed, app_id):
@@ -144,9 +152,7 @@ def verify(requested, signed, app_id):
     if isinstance(aps, str) and ("$(" in aps or "${" in aps):
         requested = {**requested, "aps-environment": "production"}
 
-    automatic = {"application-identifier", "com.apple.developer.team-identifier",
-                 "beta-reports-active", "get-task-allow"}
-    extra = signed.keys() - requested.keys() - automatic
+    extra = signed.keys() - requested.keys() - AUTOMATIC
     missing = requested.keys() - signed.keys()
     # Compare plist types too. Python would otherwise accept the integer 1 for true.
     changed = {k for k in requested.keys() & signed.keys()
